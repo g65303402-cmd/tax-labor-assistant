@@ -6,6 +6,7 @@
 ※ 이 스크립트는 OC 키 없이 작성되어 실제 응답 구조로 검증되지 않았다.
   첫 실행 때 응답 JSON 구조가 다르면 _articles_to_markdown()을 수정할 것.
 """
+import time
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,7 @@ from app.config import settings
 
 LAWS = ["근로기준법", "근로기준법 시행령", "최저임금법", "근로자퇴직급여 보장법"]
 BASE = "https://www.law.go.kr/DRF"
+DELAY_SEC = 1.0  # 짧은 시간에 많이 호출하면 IP가 차단될 수 있어 간격을 둔다
 
 
 def _find_mst(client: httpx.Client, name: str) -> str:
@@ -52,11 +54,13 @@ def main() -> None:
     with httpx.Client(timeout=30) as client:
         for name in LAWS:
             mst = _find_mst(client, name)
+            time.sleep(DELAY_SEC)
             r = client.get(f"{BASE}/lawService.do", params={"OC": settings.law_api_oc, "target": "law", "MST": mst, "type": "JSON"})
             r.raise_for_status()
             path = out / f"{name.replace(' ', '_')}.md"
             path.write_text(_articles_to_markdown(name, r.json()), encoding="utf-8")
             print(f"저장: {path}")
+            time.sleep(DELAY_SEC)
 
 
 if __name__ == "__main__":
