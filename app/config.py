@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     collection: str = "labor_law"
     top_k: int = 5
 
+    # 검색 방식: dense(임베딩만) | hybrid(임베딩+BM25, RRF 결합) | hybrid_rerank(hybrid 후보를 리랭커로 재정렬)
+    # 2026-11-29 시드 문서(청크 15개) 평가에서는 dense가 가장 좋았다 → 법령 원문 수집 후 다시 비교할 것
+    search_mode: str = "dense"
+    candidate_k: int = 20  # dense·BM25 각각에서 가져올 후보 수
+    rrf_k: int = 60  # Reciprocal Rank Fusion 상수 (논문 기본값)
+    rerank_model: str = "dragonkue/bge-reranker-v2-m3-ko"
+
     raw_dir: str = str(ROOT / "data" / "raw")
 
     # 법제처 Open API 인증키(OC). https://open.law.go.kr 에서 신청
