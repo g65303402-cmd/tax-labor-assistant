@@ -8,6 +8,7 @@ import json
 import time
 from datetime import date
 
+from app.config import settings
 from app.llm import chat
 from app.rag.retriever import SEARCH_TOOL_SCHEMA, search_law
 from app.tools.registry import TOOL_SCHEMAS, run_tool
@@ -72,8 +73,10 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
     draft = dict(contract_draft or {})
     started = time.perf_counter()
 
-    for _ in range(MAX_STEPS):
-        msg = chat(messages, tools=ALL_TOOLS).choices[0].message
+    for step in range(MAX_STEPS):
+        # 첫 호출(도구 선택)은 기본 thinking, 도구 결과를 받은 뒤의 호출은 답변용 설정(기본: thinking 끔)
+        effort = None if step == 0 else settings.llm_answer_reasoning_effort
+        msg = chat(messages, tools=ALL_TOOLS, reasoning_effort=effort).choices[0].message
         if not msg.tool_calls:
             return _finish(msg.content, trace, documents, draft, started)
         messages.append(msg.model_dump(exclude_none=True))
