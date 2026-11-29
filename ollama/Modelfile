@@ -1,0 +1,4 @@
+# 컨텍스트를 8K로 늘린 qwen3.5:9b (Ollama 기본 4096은 시스템 프롬프트+도구 설명+검색 결과+대화 기록을 다 담지 못해 앞부분이 잘린다)
+# 생성: ollama create tax-qwen3.5:9b -f ollama/Modelfile
+FROM qwen3.5:9b
+PARAMETER num_ctx 8192

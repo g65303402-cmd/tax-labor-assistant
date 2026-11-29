@@ -15,8 +15,12 @@ def get_client() -> OpenAI:
     return OpenAI(base_url=settings.llm_base_url, api_key="local-no-key")
 
 
-def chat(messages: list, tools: list | None = None):
-    kwargs = dict(model=settings.llm_model, messages=messages, temperature=settings.llm_temperature)
+def chat(messages: list, tools: list | None = None, reasoning_effort: str | None = None):
+    """reasoning_effort를 주지 않으면 settings.llm_reasoning_effort를 쓴다."""
+    kwargs = {"model": settings.llm_model, "messages": messages, "temperature": settings.llm_temperature}
+    effort = settings.llm_reasoning_effort if reasoning_effort is None else reasoning_effort
+    if effort:
+        kwargs["reasoning_effort"] = effort
     if tools:
         kwargs["tools"] = tools
     return get_client().chat.completions.create(**kwargs)
