@@ -6,10 +6,11 @@
 """
 import json
 import time
+from datetime import date
 
 from app.llm import chat
 from app.rag.retriever import SEARCH_TOOL_SCHEMA, search_law
-from app.tools.payroll import TOOL_SCHEMAS, run_tool
+from app.tools.registry import TOOL_SCHEMAS, run_tool
 
 SYSTEM_PROMPT = """너는 한국 소상공인을 돕는 세무·노무 상담 비서다.
 
@@ -18,40 +19,78 @@ SYSTEM_PROMPT = """너는 한국 소상공인을 돕는 세무·노무 상담 �
 - 법적 근거가 필요하면 search_law로 검색하고, 답변에 조문(예: 근로기준법 제55조)을 표시한다.
 - 상시 근로자 수(5인 미만/이상)에 따라 적용 법이 달라지므로, 모르면 먼저 물어본다.
 - 도구 결과에 없는 숫자나 조문을 지어내지 않는다.
+- 근로계약서 요청이면 정보가 부족해도 질문하기 전에 먼저 generate_employment_contract를 호출한다.
+  지금까지 대화에서 사용자가 말한 값은 모두 넣고, 말하지 않은 값은 지어내지 말고 비워 둔다.
+  무엇을 물어볼지는 결과의 missing_fields만 따른다. 그 목록에 없는 항목(계약 유형, 주휴일, 4대보험, 지급 방법)은 묻지 않는다.
+  계약서가 만들어지면 본문은 화면에 따로 표시되므로 다시 쓰지 말고, warnings가 있으면 먼저 알려준 뒤
+  summary.facts의 문장만 근거로 요점을 설명한다 (facts에 없는 적용 여부나 조문은 말하지 않는다).
 - 답변 끝에 "정확한 판단은 노무사·세무사 상담을 권장합니다."를 붙인다.
-- 한국어로 간결하게 답한다."""
+- 한국어로 간결하게 답한다. 한자나 중국어 단어(几, 多少 등)를 섞지 않는다."""
 
 ALL_TOOLS = TOOL_SCHEMAS + [SEARCH_TOOL_SCHEMA]
 MAX_STEPS = 5
 
 
-def _execute(name: str, raw_args: str) -> dict:
+CONTRACT_TOOL = "generate_employment_contract"
+
+
+def _parse(raw_args: str) -> dict | None:
     try:
         args = json.loads(raw_args or "{}")
     except json.JSONDecodeError:
-        return {"error": "도구 인자가 올바른 JSON이 아닙니다."}
+        return None
+    return args if isinstance(args, dict) else None
+
+
+def _execute(name: str, args: dict) -> dict:
     if name == "search_law":
         return search_law(**args)
     return run_tool(name, args)
 
 
-def answer(question: str, history: list | None = None) -> dict:
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}, *(history or []), {"role": "user", "content": question}]
+def _merge_draft(draft: dict, args: dict) -> dict:
+    """계약서 값은 LLM 기억에 맡기지 않는다. 이전 턴까지 모은 값에 이번에 새로 받은 값만 덮어쓴다."""
+    return {**draft, **{k: v for k, v in args.items() if v not in (None, "", [])}}
+
+
+def _finish(answer_text: str, trace: list, documents: list, draft: dict, started: float) -> dict:
+    return {
+        "answer": answer_text,
+        "tool_calls": trace,
+        "documents": documents,
+        "contract_draft": draft,
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+    }
+
+
+def answer(question: str, history: list | None = None, contract_draft: dict | None = None) -> dict:
+    """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다."""
+    system = f"{SYSTEM_PROMPT}\n\n오늘 날짜: {date.today():%Y-%m-%d} (\"12월 6일\"처럼 연도 없는 날짜는 오늘 이후 가장 가까운 날로 본다)"
+    messages = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": question}]
     trace = []
+    documents = []  # 계약서처럼 LLM을 거치지 않고 그대로 보여줄 문서
+    draft = dict(contract_draft or {})
     started = time.perf_counter()
 
     for _ in range(MAX_STEPS):
         msg = chat(messages, tools=ALL_TOOLS).choices[0].message
         if not msg.tool_calls:
-            return {
-                "answer": msg.content,
-                "tool_calls": trace,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-            }
+            return _finish(msg.content, trace, documents, draft, started)
         messages.append(msg.model_dump(exclude_none=True))
         for call in msg.tool_calls:
-            result = _execute(call.function.name, call.function.arguments)
-            trace.append({"tool": call.function.name, "arguments": call.function.arguments, "result": result})
+            name, args = call.function.name, _parse(call.function.arguments)
+            if args is None:
+                result = {"error": "도구 인자가 올바른 JSON이 아닙니다."}
+            else:
+                if name == CONTRACT_TOOL:
+                    draft = args = _merge_draft(draft, args)
+                result = _execute(name, args)
+            if result.get("contract_markdown"):
+                documents.append({"title": "근로계약서", "markdown": result["contract_markdown"]})
+                result = {**result, "contract_markdown": "(계약서 본문은 사용자 화면에 따로 표시됨)"}
+            elif name == CONTRACT_TOOL and result.get("missing_fields"):
+                result = {**result, "note": "계약서는 아직 만들어지지 않았다. missing_fields 항목만 사용자에게 물어본다."}
+            trace.append({"tool": name, "arguments": json.dumps(args, ensure_ascii=False) if args else call.function.arguments, "result": result})
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result, ensure_ascii=False)})
 
-    return {"answer": "질문을 처리하지 못했습니다. 조금 더 구체적으로 질문해 주세요.", "tool_calls": trace, "latency_ms": int((time.perf_counter() - started) * 1000)}
+    return _finish("질문을 처리하지 못했습니다. 조금 더 구체적으로 질문해 주세요.", trace, documents, draft, started)

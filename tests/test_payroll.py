@@ -1,4 +1,5 @@
 from app.tools import payroll as p
+from app.tools.registry import run_tool
 
 
 def test_monthly_standard_hours_40h_is_209():
@@ -72,5 +73,5 @@ def test_overtime_5_plus_employees():
 
 
 def test_run_tool_handles_bad_args():
-    assert "error" in p.run_tool("weekly_holiday_pay", {"wrong": 1})
-    assert "error" in p.run_tool("nope", {})
+    assert "error" in run_tool("weekly_holiday_pay", {"wrong": 1})
+    assert "error" in run_tool("nope", {})

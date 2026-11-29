@@ -7,7 +7,7 @@ LLM은 어떤 함수를 부를지 결정한 뒤 결과를 설명만 한다.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
 
 from app.tools.rates import CURRENT, EMPLOYMENT_STABILITY_RATES, Rates
@@ -282,13 +282,3 @@ TOOL_SCHEMAS = [
     },
 ]
 
-
-def run_tool(name: str, arguments: dict) -> dict:
-    """LLM이 요청한 도구를 실행하고 JSON 직렬화 가능한 dict로 돌려준다."""
-    fn = TOOL_FUNCTIONS.get(name)
-    if fn is None:
-        return {"error": f"알 수 없는 도구: {name}"}
-    try:
-        return asdict(fn(**arguments))
-    except (TypeError, ValueError) as e:
-        return {"error": f"도구 인자 오류: {e}"}
