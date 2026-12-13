@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from app import agent
 from app.config import settings
-from app.tools.payroll import run_tool
+from app.tools.registry import run_tool
 
 app = FastAPI(title="세무·노무 AI 비서", version="0.1.0")
 
@@ -13,6 +13,7 @@ app = FastAPI(title="세무·노무 AI 비서", version="0.1.0")
 class ChatRequest(BaseModel):
     message: str
     history: list[dict] = []
+    contract_draft: dict = {}  # 이전 응답의 contract_draft를 그대로 돌려보낸다
 
 
 class ToolRequest(BaseModel):
@@ -31,7 +32,7 @@ def health():
 
 @app.post("/chat")
 def chat(req: ChatRequest):
-    return agent.answer(req.message, req.history)
+    return agent.answer(req.message, req.history, req.contract_draft)
 
 
 @app.post("/tools/{name}")

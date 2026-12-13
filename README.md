@@ -37,6 +37,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh     # Python 패키지 관리자
 
 # 2. 모델 받기 (약 6GB)
 ollama pull qwen3.5:9b        # 태그가 없으면 `ollama list`/ollama.com/library에서 확인 후 .env 수정
+ollama create tax-qwen3.5:9b -f ollama/Modelfile   # 컨텍스트 8K 버전 (기본 4096은 프롬프트가 잘림)
 
 # 3. 의존성 설치 + 테스트
 cd ~/projects/tax-labor-assistant
