@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -109,6 +110,10 @@ def generate_employment_contract(
     social_insurance: bool = True,
 ) -> ContractResult:
     """근로계약서를 만든다. 필수값이 빠지면 ready=False와 함께 missing_fields를 돌려준다."""
+    # LLM이 "다온마트(대전 서구)"를 통째로 사업장 이름에 넣고 근무 장소를 비우는 경우가 있어 코드로 나눈다
+    m = re.match(r"^\s*(.+?)\s*[(（](.+)[)）]\s*$", employer_name or "")
+    if m and not workplace:
+        employer_name, workplace = m.group(1), m.group(2)
     values = {
         "employer_name": employer_name, "employee_name": employee_name, "start_date": start_date,
         "workplace": workplace, "job_description": job_description, "work_days": work_days,

@@ -75,3 +75,9 @@ def test_overtime_5_plus_employees():
 def test_run_tool_handles_bad_args():
     assert "error" in run_tool("weekly_holiday_pay", {"wrong": 1})
     assert "error" in run_tool("nope", {})
+
+
+def test_weekly_holiday_pay_absent_still_reports_pay_if_attended():
+    r = p.weekly_holiday_pay(10_320, 15, attended_all_days=False)
+    assert not r.eligible and r.weekly_holiday_pay == 0
+    assert r.pay_if_attended_all_days == 30_960  # 3시간분. LLM이 "개근했다면 × 8시간"으로 지어내지 않게
