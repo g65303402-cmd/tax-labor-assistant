@@ -28,7 +28,10 @@ class Settings(BaseSettings):
     top_k: int = 5
 
     # 검색 방식: dense(임베딩만) | hybrid(임베딩+BM25, RRF 결합) | hybrid_rerank(hybrid 후보를 리랭커로 재정렬)
-    # 2026-11-29 시드 문서(청크 15개) 평가에서는 dense가 가장 좋았다 → 법령 원문 수집 후 다시 비교할 것
+    # dense로 확정 (eval/run_retrieval_eval.py, 법령 원문 4개 + 시드 = 청크 328개, 16문항):
+    #   사용자 말투 질문  hit@1  dense 88% / hybrid 75% / hybrid_rerank 75%
+    #   LLM이 쓴 검색어   hit@1  dense 94% / hybrid 81% / hybrid_rerank 75%
+    # "마지막 월급"↔"금품 청산"처럼 말투와 법률 용어가 달라 BM25가 엉뚱한 조문을 올린다. 리랭커는 느리고(수 초) 순위도 못 올렸다.
     search_mode: str = "dense"
     candidate_k: int = 20  # dense·BM25 각각에서 가져올 후보 수
     rrf_k: int = 60  # Reciprocal Rank Fusion 상수 (논문 기본값)
