@@ -1,0 +1,4 @@
+# 비교용: gemma4:e4b를 컨텍스트 8K로 (ollama/Modelfile과 같은 조건)
+# 생성: ollama create tax-gemma4:e4b -f ollama/Modelfile.gemma4-e4b
+FROM gemma4:e4b
+PARAMETER num_ctx 8192

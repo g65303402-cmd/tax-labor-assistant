@@ -37,6 +37,8 @@ class WeeklyHolidayPayResult:
     reason: str
     holiday_hours: float
     weekly_holiday_pay: int
+    # 결근으로 0원이어도 "개근했다면 얼마"를 LLM이 직접 계산하지 않도록 도구가 같이 알려준다
+    pay_if_attended_all_days: int = 0
     legal_basis: str = "근로기준법 제55조, 같은 법 시행령 제30조, 제18조 제3항"
 
 
@@ -45,10 +47,13 @@ def weekly_holiday_pay(
 ) -> WeeklyHolidayPayResult:
     if weekly_hours < 15:
         return WeeklyHolidayPayResult(False, "1주 소정근로시간이 15시간 미만이면 주휴수당이 없습니다.", 0.0, 0)
-    if not attended_all_days:
-        return WeeklyHolidayPayResult(False, "그 주의 소정근로일을 개근하지 않으면 주휴수당이 발생하지 않습니다.", 0.0, 0)
     hours = weekly_holiday_hours(weekly_hours)
-    return WeeklyHolidayPayResult(True, "주 15시간 이상, 개근 조건을 충족합니다.", round(hours, 2), int(round(hourly_wage * hours)))
+    pay = int(round(hourly_wage * hours))
+    if not attended_all_days:
+        return WeeklyHolidayPayResult(
+            False, "그 주의 소정근로일을 개근하지 않으면 주휴수당이 발생하지 않습니다.", 0.0, 0, pay_if_attended_all_days=pay
+        )
+    return WeeklyHolidayPayResult(True, "주 15시간 이상, 개근 조건을 충족합니다.", round(hours, 2), pay, pay_if_attended_all_days=pay)
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +225,10 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "hourly_wage": {"type": "number", "description": "시급(원)"},
                     "weekly_hours": {"type": "number", "description": "1주 소정근로시간"},
-                    "attended_all_days": {"type": "boolean", "description": "그 주 소정근로일 개근 여부"},
+                    "attended_all_days": {
+                        "type": "boolean",
+                        "description": "사용자가 결근했다고 말한 경우에만 false. 결근 언급이 없으면 생략한다(개근으로 계산)",
+                    },
                 },
                 "required": ["hourly_wage", "weekly_hours"],
             },
@@ -245,7 +253,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "social_insurance",
-            "description": "월급 기준 4대보험료(근로자·사업주 부담분)를 계산한다.",
+            "description": "월급 기준 4대보험료(근로자·사업주 부담분)를 계산한다. 월급만 알면 바로 호출한다.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -254,7 +262,7 @@ TOOL_SCHEMAS = [
                     "company_size": {
                         "type": "string",
                         "enum": list(EMPLOYMENT_STABILITY_RATES),
-                        "description": "사업장 규모, 소상공인은 대부분 under_150",
+                        "description": "사업장 규모. 모르면 생략한다(기본 under_150). 고용보험 사업주 부담분에만 영향이 있고 국민연금·건강보험·장기요양 요율은 규모와 무관하므로 이것 때문에 되묻지 않는다",
                     },
                     "industrial_accident_rate": {"type": "number", "description": "업종별 산재보험료율(모르면 생략)"},
                 },

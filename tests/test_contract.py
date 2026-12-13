@@ -116,3 +116,10 @@ def test_facts_explain_why_benefits_do_not_apply():
     facts = make(work_days=["토", "일"], start_time="10:00", end_time="18:00", employees=3).summary["facts"]
     assert any("15시간 미만" in f and "제18조" in f for f in facts)
     assert any("5인 미만" in f and "제11조" in f for f in facts)
+
+
+def test_workplace_split_from_employer_name_in_parentheses():
+    r = make(employer_name="다온마트(대전 서구)", workplace="")
+    assert r.ready and "**다온마트**" in r.contract_markdown and "근무 장소**: 대전 서구" in r.contract_markdown
+    kept = make(employer_name="행복카페(합정점)", workplace="서울 마포구")  # 근무 장소를 따로 줬으면 건드리지 않는다
+    assert "**행복카페(합정점)**" in kept.contract_markdown
