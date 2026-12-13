@@ -10,6 +10,9 @@ class Settings(BaseSettings):
 
     # 로컬 LLM 서버 (Ollama의 OpenAI 호환 엔드포인트). vLLM으로 바꿔도 URL만 바꾸면 된다.
     llm_base_url: str = "http://localhost:11434/v1"
+    # ollama(로컬, 기본) | vllm(deploy/modal_vllm.py로 띄운 Modal 서버). thinking 끄는 요청 형식이 다르다
+    llm_backend: str = "ollama"
+    llm_api_key: str = "local-no-key"  # vLLM 서버에 --api-key를 걸었으면 같은 값
     # ollama/Modelfile로 만든 컨텍스트 8K 버전 (기본 qwen3.5:9b는 4096이라 프롬프트 앞부분이 잘린다)
     llm_model: str = "tax-qwen3.5:9b"
     llm_temperature: float = 0.1
@@ -41,6 +44,11 @@ class Settings(BaseSettings):
 
     # 법제처 Open API 인증키(OC). https://open.law.go.kr 에서 신청
     law_api_oc: str = ""
+
+    # Langfuse 관측 (셀프호스팅). 키가 비어 있으면 꺼진다
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "http://localhost:3000"
 
 
 settings = Settings()

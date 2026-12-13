@@ -18,7 +18,13 @@ dependencies = [
 ]
 
 [dependency-groups]
+deploy = [
+    "modal>=1.7.0",
+]
 dev = ["pytest>=8", "ruff>=0.6"]
+observe = [
+    "langfuse>=5.3.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
