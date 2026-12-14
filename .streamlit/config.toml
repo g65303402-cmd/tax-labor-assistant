@@ -1,0 +1,3 @@
+[client]
+# 개발용 Deploy 버튼·메뉴를 숨긴다 (데모·실사용 화면)
+toolbarMode = "minimal"

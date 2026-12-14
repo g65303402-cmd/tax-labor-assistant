@@ -81,3 +81,10 @@ def test_weekly_holiday_pay_absent_still_reports_pay_if_attended():
     r = p.weekly_holiday_pay(10_320, 15, attended_all_days=False)
     assert not r.eligible and r.weekly_holiday_pay == 0
     assert r.pay_if_attended_all_days == 30_960  # 3시간분. LLM이 "개근했다면 × 8시간"으로 지어내지 않게
+
+
+def test_weekly_holiday_explanation_names_juhyu_hours_not_break_time():
+    r = p.weekly_holiday_pay(10_320, 20)
+    assert "주휴시간 = 주 20시간 ÷ 40 × 8시간 = 4시간" in r.explanation
+    assert "41,280원" in r.explanation and "휴게" not in r.explanation  # '휴게시간'으로 잘못 설명한 사례
+    assert "15시간 미만" in p.weekly_holiday_pay(10_320, 14).explanation
