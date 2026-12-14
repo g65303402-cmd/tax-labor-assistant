@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     # ollama(로컬, 기본) | vllm(deploy/modal_vllm.py로 띄운 Modal 서버). thinking 끄는 요청 형식이 다르다
     llm_backend: str = "ollama"
     llm_api_key: str = "local-no-key"  # vLLM 서버에 --api-key를 걸었으면 같은 값
+    # 호출당 제한시간·재시도 (openai 기본값 600초·2회면 최악 30분 대기)
+    llm_timeout_s: float = 120
+    llm_max_retries: int = 1
     # ollama/Modelfile로 만든 컨텍스트 8K 버전 (기본 qwen3.5:9b는 4096이라 프롬프트 앞부분이 잘린다)
     llm_model: str = "tax-qwen3.5:9b"
     llm_temperature: float = 0.1
@@ -21,6 +24,8 @@ class Settings(BaseSettings):
     # 도구 결과를 받아 답을 쓰는 호출은 끈다.
     llm_reasoning_effort: str = ""
     llm_answer_reasoning_effort: str = "none"
+    # 출력 검증(app/guardrails.py): 알려진 오답이 있으면 다시 쓰게 하고, 그래도 남으면 정정 문구를 붙인다
+    guardrail_enabled: bool = True
 
     # 임베딩 (로컬 실행, Hugging Face에서 최초 1회 다운로드)
     embed_model: str = "nlpai-lab/KURE-v1"

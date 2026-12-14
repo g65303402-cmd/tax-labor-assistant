@@ -5,9 +5,11 @@
 3) LLM은 결과를 근거로 설명만 한다 (숫자는 도구 결과만 사용)
 """
 import json
+import logging
 import time
 from datetime import date
 
+from app import guardrails
 from app.config import settings
 from app.llm import chat
 from app.observability import observe
@@ -34,6 +36,7 @@ MAX_STEPS = 5
 
 
 CONTRACT_TOOL = "generate_employment_contract"
+log_ = logging.getLogger(__name__)
 
 
 def _parse(raw_args: str) -> dict | None:
@@ -56,12 +59,49 @@ def _merge_draft(draft: dict, args: dict) -> dict:
     return {**draft, **{k: v for k, v in args.items() if v not in (None, "", [])}}
 
 
-def _finish(answer_text: str, trace: list, documents: list, draft: dict, started: float) -> dict:
+@observe(name="guardrail", as_type="guardrail", capture_input=False)  # 대화 전체를 한 번 더 기록하지 않는다
+def _guard(messages: list, answer_text: str) -> tuple[str, list[dict]]:
+    """답변의 알려진 오답을 찾아 한 번 다시 쓰게 하고, 그래도 남으면 정정 문구를 붙인다.
+
+    반환: (최종 답변, 개입 기록). 걸린 것이 없으면 답변을 그대로 돌려준다.
+    다시 쓰기 호출이 실패하거나 빈 답을 주면 원래 답에 정정 문구를 붙여 돌려준다 (빈 답을 내보내지 않는다).
+    """
+    if not settings.guardrail_enabled:  # 꺼져 있으면 검사 비용도 들이지 않는다
+        return answer_text, []
+    violations = guardrails.find_violations(answer_text or "")
+    if not violations:
+        return answer_text, []
+    retry = [
+        *messages,
+        {"role": "assistant", "content": answer_text},
+        {"role": "user", "content": guardrails.rewrite_request(violations)},
+    ]
+    try:
+        rewritten = chat(retry, reasoning_effort=settings.llm_answer_reasoning_effort).choices[0].message.content or ""
+    except Exception:  # 다시 쓰기는 보조 단계라 실패해도 이미 받은 답으로 응답한다 (아래에서 로그를 남긴다)
+        log_.warning("가드레일 다시 쓰기 호출 실패 → 원래 답에 정정 문구를 붙여 응답", exc_info=True)
+        rewritten = ""
+    if not rewritten.strip():
+        # "다시 썼지만 여전히 틀림"(corrected)과 구분해 기록한다 (보안 감사 지적)
+        log = [{"rule": r.id, "action": "corrected_rewrite_failed"} for r in violations]
+        return guardrails.prepend_corrections(answer_text, violations), log
+
+    remaining = guardrails.find_violations(rewritten)
+    log = [{"rule": r.id, "action": "corrected" if r in remaining else "rewritten"} for r in violations]
+    # 다시 쓴 답에 처음과 다른 위반이 새로 생기면 그것도 기록한다
+    log += [{"rule": r.id, "action": "corrected"} for r in remaining if r not in violations]
+    if remaining:
+        rewritten = guardrails.prepend_corrections(rewritten, remaining)
+    return rewritten, log
+
+
+def _finish(answer_text: str, trace: list, documents: list, draft: dict, started: float, guard: list | None = None) -> dict:
     return {
         "answer": answer_text,
         "tool_calls": trace,
         "documents": documents,
         "contract_draft": draft,
+        "guardrail": guard or [],  # 출력 검증이 개입했으면 [{"rule": ..., "action": "rewritten"|"corrected"}]
         "latency_ms": int((time.perf_counter() - started) * 1000),
     }
 
@@ -81,7 +121,8 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
         effort = None if step == 0 else settings.llm_answer_reasoning_effort
         msg = chat(messages, tools=ALL_TOOLS, reasoning_effort=effort).choices[0].message
         if not msg.tool_calls:
-            return _finish(msg.content, trace, documents, draft, started)
+            final, guard = _guard(messages, msg.content)
+            return _finish(final, trace, documents, draft, started, guard)
         messages.append(msg.model_dump(exclude_none=True))
         for call in msg.tool_calls:
             name, args = call.function.name, _parse(call.function.arguments)
