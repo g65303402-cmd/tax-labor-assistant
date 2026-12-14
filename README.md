@@ -66,7 +66,6 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교 (dense / hybr
 ## 클라우드 모드 (Modal + vLLM, 선택)
 
 ```bash
-uv sync --group deploy
 uv run modal setup                                          # 브라우저로 Modal 계정 연결 (GPU는 결제 수단 등록 필요)
 uv run modal secret create tax-labor-vllm-key VLLM_API_KEY=<긴 무작위 문자열>
 uv run modal deploy deploy/modal_vllm.py                    # 출력되는 https://...modal.run 주소 확인
@@ -83,7 +82,6 @@ set -a; source .env.modal; set +a; uv run python -m eval.run_eval --label modal
 # Docker 필요 (macOS는 OrbStack 권장)
 python deploy/langfuse/make_env.py                          # 무작위 비밀값 + 관리자 계정·API 키 자동 생성
 cd deploy/langfuse && docker compose up -d                  # http://localhost:3000 (포트는 모두 127.0.0.1에만 열림)
-uv sync --group observe
 # 앱 .env에 LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST=http://localhost:3000
 ```
 

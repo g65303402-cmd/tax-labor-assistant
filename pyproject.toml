@@ -26,6 +26,11 @@ observe = [
     "langfuse>=5.3.0",
 ]
 
+[tool.uv]
+# 그냥 `uv sync`만 해도 모든 묶음을 설치한다. 기본값(dev만)이면 uv sync가 langfuse·modal을 지워서
+# Langfuse 키가 있어도 관측이 경고 없이 꺼진다 (2026-12-14 실제로 발생)
+default-groups = "all"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
