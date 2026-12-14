@@ -1,7 +1,6 @@
 """Modal(서버리스 GPU)에 vLLM으로 Qwen3.5-9B를 띄운다. OpenAI 호환 API라 앱 코드는 설정만 바꾸면 된다.
 
 준비 (한 번)
-  uv sync --group deploy
   uv run modal setup                                   # 브라우저로 Modal 계정 연결
   uv run modal secret create tax-labor-vllm-key VLLM_API_KEY=<임의의 긴 문자열>
 배포

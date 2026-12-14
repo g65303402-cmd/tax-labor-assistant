@@ -1,7 +1,7 @@
 """Langfuse 관측 (선택). 키가 없거나 langfuse 패키지가 없으면 모든 기능이 아무 일도 하지 않는다.
 
 켜는 법: 셀프호스팅 Langfuse(docker compose)에서 프로젝트 키를 만들어 .env에
-LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST 를 넣고, `uv sync --group observe`.
+LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST 를 넣는다 (langfuse는 uv sync가 함께 설치).
 기록되는 것: 질문 1건 = trace 1개, 그 안에 LLM 호출(프롬프트·토큰·지연)과 도구 실행(인자·결과)이 span으로 들어간다.
 """
 from __future__ import annotations
