@@ -192,6 +192,7 @@ def score(case: dict, res: dict) -> dict:
         "any_ok": any_ok,
         "doc_ok": doc_ok,
         "forbidden_hits": forbidden,
+        "guardrail": res.get("guardrail", []),  # 출력 검증이 개입한 기록 (app/guardrails.py)
         "latency_ms": res["latency_ms"],
         "tools": tools,
         "answer": text,
@@ -212,6 +213,7 @@ def summarize(rows: list[dict], label: str) -> dict:
         "tool_accuracy": sum(r["tool_ok"] for r in rows) / len(rows),
         "number_recall": statistics.mean(recalls) if recalls else None,
         "forbidden_cases": sum(bool(r["forbidden_hits"]) for r in rows),
+        "guardrail_cases": sum(bool(r.get("guardrail")) for r in rows),
         "latency_p50_ms": statistics.median(lat),
         "latency_p90_ms": lat[min(len(lat) - 1, int(len(lat) * 0.9))],
         "pass_by_category": {k: f"{sum(v)}/{len(v)}" for k, v in by_cat.items()},

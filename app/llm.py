@@ -16,7 +16,12 @@ BACKENDS = ("ollama", "vllm")
 def get_client():
     if settings.llm_backend not in BACKENDS:
         raise ValueError(f"llm_backend는 {BACKENDS} 중 하나여야 합니다: {settings.llm_backend}")
-    return openai_client_class()(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
+    return openai_client_class()(
+        base_url=settings.llm_base_url,
+        api_key=settings.llm_api_key,
+        timeout=settings.llm_timeout_s,
+        max_retries=settings.llm_max_retries,
+    )
 
 
 def thinking_kwargs(effort: str) -> dict:

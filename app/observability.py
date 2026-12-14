@@ -33,18 +33,26 @@ def enabled() -> bool:
         return False
 
 
-def observe(name: str, as_type: str | None = None):
-    """Langfuse가 켜져 있으면 @observe, 아니면 아무것도 하지 않는 데코레이터."""
+def observe(name: str, as_type: str | None = None, capture_input: bool | None = None):
+    """Langfuse가 켜져 있으면 @observe, 아니면 아무것도 하지 않는 데코레이터.
+
+    capture_input=False면 함수 입력(대화 전체 등)을 기록하지 않는다 (개인정보 사본을 줄이기 위해).
+    """
 
     def deco(fn):
         if not enabled():
             return fn
         from langfuse import observe as lf_observe
 
+        options = {k: v for k, v in {"as_type": as_type, "capture_input": capture_input}.items() if v is not None}
         try:
-            return lf_observe(name=name, as_type=as_type)(fn) if as_type else lf_observe(name=name)(fn)
-        except TypeError:  # as_type을 모르는 SDK 버전
-            return lf_observe(name=name)(fn)
+            return lf_observe(name=name, **options)(fn)
+        except TypeError:  # as_type을 모르는 SDK 버전: 입력 기록 끄기(capture_input)는 유지한다
+            options.pop("as_type", None)
+            try:
+                return lf_observe(name=name, **options)(fn)
+            except TypeError:
+                return lf_observe(name=name)(fn)
 
     return deco
 
