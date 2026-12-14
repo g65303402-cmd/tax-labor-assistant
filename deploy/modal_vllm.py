@@ -28,7 +28,7 @@ SERVED_MODEL_NAME = "tax-qwen3.5-9b"
 GPU = "L40S"  # 48GB: bf16 가중치 19GB + KV 캐시. 24GB GPU(L4·A10G)는 여유가 없다
 MAX_MODEL_LEN = 8192  # 로컬 ollama/Modelfile과 같은 컨텍스트
 SCALEDOWN_MINUTES = 5
-FAST_BOOT = True  # CUDA graph 캡처를 건너뛰어 콜드 스타트를 줄인다 (처리량은 조금 손해)
+FAST_BOOT = False  # True: --enforce-eager(CUDA graph 끔) → 콜드 스타트↓, 생성 속도↓. 실측 비교는 README 참고
 VLLM_PORT = 8000
 MINUTES = 60
 
