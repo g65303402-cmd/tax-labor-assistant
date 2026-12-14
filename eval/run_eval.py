@@ -1,4 +1,4 @@
-"""에이전트 평가 (eval/cases.jsonl, 50문항).
+"""에이전트 평가 (eval/cases.jsonl).
 
 실행: uv run python -m eval.run_eval [--label 이름] [--only id1,id2]
 결과는 eval/results/<label 또는 모델명>.json 에 저장 → 모델 비교표의 원자료가 된다.
@@ -7,6 +7,7 @@
 - expected_tool: 문자열(그 도구를 불러야 함) | 목록(그중 하나) | null(계산·계약서 도구를 부르지 말고 되물어야 함, 법령 검색은 허용)
 - expected_numbers: 답변에 모두 들어 있어야 하는 값 ("215만 6,880원"·"5만 6천 8백 80원" 같은 표기도 인정)
 - expected_any: 이 중 하나는 답변에 있어야 함
+- conclusion: 예/아니오 결론 문항. {"subject", "expect": yes|no, "ignore"} — 주제어가 든 문장만 문장 단위로 판정 (conclusion_ok)
 - forbidden: 답변에 나오면 안 되는 말 (이전에 관찰된 틀린 설명)
 - expect_document: 계약서 문서가 만들어져야 하는지(true) / 아직 만들면 안 되는지(false)
 통과(pass) = 위 조건을 모두 만족
@@ -53,10 +54,109 @@ def _korean_to_digits(s: str) -> str:
     return str(total + section)
 
 
+# 마크다운 강조·코드·취소선 기호. "**주휴수당 지급 의무가 없습니다**"처럼 문장 사이에 끼면 금지어가 빠져나간다 (QA 지적)
+_MARKUP = re.compile(r"[*_`#>~]")
+_SPACE = re.compile(r"\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+# 같은 문장 안에 이런 말이 있으면 오답을 반박하거나 질문을 되풀이하는 문장으로 보고 판정에서 뺀다
+_REBUTTAL = (
+    "오해", "잘못알", "잘못된", "사실이아니", "틀린", "틀렸", "그렇지않", "알려져", "생각하시", "아시는분", "이전기준",
+    "알고계시", "알고있는",
+)
+_QUESTION_ECHO = ("하는지", "궁금", "?")
+# 조건절("15시간이 되지 않으면 …")은 결론이 아니다. 문장을 빼지 않고 마지막 조건절 뒤쪽(주절)만 판정한다
+# ("…지급하지 않으면 3년 이하 징역"처럼 주절에 결론 표현이 없으면 자연히 판정에서 빠진다) (QA 3차 지적)
+_CONDITIONAL = ("않으면", "않을경우", "않는경우", "않았으면", "않았다면")
+# 대조 접속("A는 …지만 B는 …")으로 이어진 절은 나눠서, 제외 조건이 든 절만 빼고 판정한다
+_CONTRAST = re.compile(r"지만|으나")
+# 첫 문장이 이렇게 시작하면 주제어가 없어도 결론 문장으로 본다 ("네, 지급해야 합니다.")
+_ANSWER_START = ("네", "예", "아니요", "아니오", "아뇨")
+# 결론(의무 있음/없음) 판정용 표현. 한 문장에 둘 다 있으면 한국어 본문 끝(주절)에 가까운 쪽을 따른다
+_DENY = (
+    "의무가없", "의무는없", "않아도", "안줘도", "안주셔도", "주지않", "지급하지않", "대상이아니", "대상이아닙", "대상은아니",
+    "대상은아닙", "의무가아닙", "대상에서제외", "제외됩니다", "대상에해당하지않", "적용되지않", "포함되지않", "생기지않",
+    "발생하지않", "받을수없", "필요없", "필요가없",
+)
+_AFFIRM = (
+    "줘야", "주셔야", "지급해야", "지급하셔야", "주어야", "의무가있", "의무는있", "적용됩니다", "적용돼", "대상입니다",
+    "대상이됩니다", "발생합니다", "생깁니다", "받을수있", "받습니다", "의무입니다",
+)
+
+
 def normalize(text: str) -> str:
-    """수치 비교용 정규화: 공백·쉼표 제거, 억/만/천/백 단위 금액은 숫자로 풀어 쓴다."""
-    compact = text.replace(" ", "").replace(",", "")
+    """수치 비교용 정규화: 모든 공백·쉼표·마크다운 기호 제거, 억/만/천/백 단위 금액은 숫자로 풀어 쓴다."""
+    compact = _SPACE.sub("", _MARKUP.sub("", text)).replace(",", "")
     return _KOREAN_AMOUNT.sub(lambda m: _korean_to_digits(m.group(0)), compact)
+
+
+def sentences(text: str) -> list[str]:
+    """답변을 문장으로 나눠 정규화한다. 금지어·결론은 문장 단위로 판정한다."""
+    return [n for part in _SENTENCE_SPLIT.split(text) if (n := normalize(part))]
+
+
+def contains_value(norm_text: str, expected: str) -> bool:
+    """정답 값이 답변에 있는지. 숫자 경계를 지켜 "7일"이 "17일"·"1.7일"에, "56880"이 "2156880"에 걸리지 않게 한다."""
+    target = normalize(expected)
+    pattern = re.escape(target)
+    if target[:1].isdigit():
+        pattern = r"(?<!\d)(?<!\d\.)" + pattern  # 소수점(1.7일)만 막고 문장 끝 마침표(…다.15시간)는 허용
+    if target[-1:].isdigit():
+        pattern += r"(?!\d)(?!\.[1-9])"  # 7.5일은 막고 2,156,880.00원은 허용
+    return re.search(pattern, norm_text) is not None
+
+
+def contains_claim(text: str, phrase: str) -> bool:
+    """금지어(틀린 주장)가 답변에 있는지. 같은 문장 안에 "오해·그렇지 않습니다" 같은 반박이 있을 때만 주장으로 보지 않는다.
+
+    옆 문장에 반박 단어를 붙여 빠져나가는 경우("…의무가 없습니다. 이건 잘못 알려진 게 아닙니다")를 막기 위해 문장 단위로 본다.
+    """
+    target = normalize(phrase)
+    return any(target in s and not any(r in s for r in _REBUTTAL) for s in sentences(text))
+
+
+def _polarity(sentence: str) -> str | None:
+    """문장의 결론 방향: "yes"(의무·대상 있음) / "no" / None. 둘 다 있으면 문장 끝에 가까운 쪽."""
+    last = {}
+    for label, words in (("no", _DENY), ("yes", _AFFIRM)):
+        positions = [sentence.rfind(w) for w in words if w in sentence]
+        if positions:
+            last[label] = max(positions)
+    return max(last, key=last.get) if last else None
+
+
+def conclusion_ok(text: str, rule: dict) -> bool:
+    """예/아니오 결론이 중요한 문항의 판정.
+
+    rule = {"subject": "주휴수당", "expect": "yes"|"no", "ignore": ["15시간미만", ...]}
+    주제어가 들어간 문장(과 "네/아니요"로 시작하는 첫 문장)만 보고, 질문 되풀이 문장과 ignore 조건 문장
+    (다른 조건에 대한 정당한 설명)은 뺀다. 반박 표현이 있으면 그 뒤쪽만 본다.
+    조건절("않으면")이 있는 문장은 요건 설명인 경우가 많아, 주절만 판정해 보조로 쓴다:
+    조건 없는 결론 문장이 하나라도 있으면 그것들로만 판정한다 (QA 4차 지적).
+    남은 문장이 하나 이상이고 모두 기대한 방향이어야 통과한다 (반대 결론이 하나라도 섞이면 실패).
+    """
+    subject = normalize(rule["subject"])
+    ignore = tuple(normalize(w) for w in rule.get("ignore", []))
+    main_verdicts: list[str] = []  # 조건절 없는 결론 문장
+    cond_verdicts: list[str] = []  # 조건절 문장의 주절 (보조: 조건 없는 결론 문장이 하나도 없을 때만 쓴다)
+    for i, s in enumerate(sentences(text)):
+        # 반박("…알고 계시는데, …줘야 합니다")이 있으면 그 뒤쪽만 본다
+        cut = max((s.rfind(w) + len(w) for w in _REBUTTAL if w in s), default=0)
+        part = s[cut:]
+        if not (subject in part or (i == 0 and cut == 0 and part.startswith(_ANSWER_START))):
+            continue
+        if any(w in part for w in _QUESTION_ECHO):
+            continue
+        # 조건절("…일하지 않으면 주휴수당이 발생하지 않습니다")은 요건 설명인 경우가 많다 → 주절만 보조로 판정
+        cond_cut = max((part.rfind(w) + len(w) for w in _CONDITIONAL if w in part), default=0)
+        # "연장수당은 5인 이상에 적용되는 규정이지만 주휴수당은 3명이어도 지급해야 합니다": 제외 조건이 든 절만 빼고,
+        # 남은 절 중 결론 표현이 있는 마지막 절(주절)을 따른다
+        clauses = [c for c in _CONTRAST.split(part[cond_cut:]) if c and not any(w in c for w in ignore)]
+        polarities = [p for c in clauses if (p := _polarity(c)) is not None]
+        if not polarities:
+            continue
+        (cond_verdicts if cond_cut else main_verdicts).append(polarities[-1])
+    verdicts = main_verdicts or cond_verdicts
+    return bool(verdicts) and all(v == rule["expect"] for v in verdicts)
 
 
 def score(case: dict, res: dict) -> dict:
@@ -73,10 +173,12 @@ def score(case: dict, res: dict) -> dict:
         tool_ok = expected in tools
 
     nums = case.get("expected_numbers", [])
-    hits = [n for n in nums if normalize(n) in norm]
+    hits = [n for n in nums if contains_value(norm, n)]
     any_words = case.get("expected_any")
-    any_ok = any(normalize(w) in norm for w in any_words) if any_words else True
-    forbidden = [w for w in case.get("forbidden", []) if normalize(w) in norm]
+    any_ok = any(contains_value(norm, w) for w in any_words) if any_words else True
+    if "conclusion" in case:
+        any_ok = any_ok and conclusion_ok(text, case["conclusion"])
+    forbidden = [w for w in case.get("forbidden", []) if contains_claim(text, w)]
     doc_ok = True
     if "expect_document" in case:
         doc_ok = bool(res.get("documents")) == case["expect_document"]
