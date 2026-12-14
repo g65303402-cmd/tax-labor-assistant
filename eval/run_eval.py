@@ -21,9 +21,10 @@ from pathlib import Path
 from app import observability
 from app.agent import answer
 from app.config import settings
+from app.tools.registry import TOOL_FUNCTIONS
 
 HERE = Path(__file__).parent
-ACTION_TOOLS = {"weekly_holiday_pay", "check_minimum_wage", "social_insurance", "overtime_pay", "generate_employment_contract"}
+ACTION_TOOLS = set(TOOL_FUNCTIONS)  # 계산·계약서 도구 전부 (법령 검색 search_law는 제외). 도구가 늘어도 자동 반영
 
 # 단위(억·만·천·백)가 하나라도 붙은 금액: "215만6880", "5만6천8백80", "2천만", "1억2000만500" (공백·쉼표 제거 후)
 _KOREAN_AMOUNT = re.compile(r"\d+(?:억|만|천|백)(?:\d*(?:억|만|천|백))*\d*")
