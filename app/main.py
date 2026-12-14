@@ -1,13 +1,22 @@
 """FastAPI 서버. 실행: uv run uvicorn app.main:app --reload"""
+from contextlib import asynccontextmanager
+
 import httpx
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app import agent
+from app import agent, observability
 from app.config import settings
 from app.tools.registry import run_tool
 
-app = FastAPI(title="세무·노무 AI 비서", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    observability.flush()  # 종료 전에 Langfuse로 남은 기록을 보낸다
+
+
+app = FastAPI(title="세무·노무 AI 비서", version="0.1.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -22,12 +31,25 @@ class ToolRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    ollama_root = settings.llm_base_url.removesuffix("/v1")
+    """LLM 서버가 살아 있고 설정한 모델이 올라와 있는지 확인한다 (ollama: /api/tags, vllm: /v1/models)."""
     try:
-        models = [m["name"] for m in httpx.get(f"{ollama_root}/api/tags", timeout=3).json().get("models", [])]
-        return {"status": "ok", "llm_model": settings.llm_model, "model_loaded": settings.llm_model in models}
-    except httpx.HTTPError:
-        return {"status": "llm_unreachable", "llm_base_url": settings.llm_base_url}
+        if settings.llm_backend == "vllm":
+            r = httpx.get(
+                f"{settings.llm_base_url}/models", headers={"Authorization": f"Bearer {settings.llm_api_key}"}, timeout=10
+            )
+            models = [m["id"] for m in r.json().get("data", [])]
+        else:
+            root = settings.llm_base_url.removesuffix("/v1")
+            models = [m["name"] for m in httpx.get(f"{root}/api/tags", timeout=3).json().get("models", [])]
+        return {
+            "status": "ok",
+            "llm_backend": settings.llm_backend,
+            "llm_model": settings.llm_model,
+            "model_loaded": settings.llm_model in models,
+            "observability": observability.enabled(),
+        }
+    except (httpx.HTTPError, ValueError):
+        return {"status": "llm_unreachable", "llm_backend": settings.llm_backend, "llm_base_url": settings.llm_base_url}
 
 
 @app.post("/chat")

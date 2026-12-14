@@ -10,3 +10,5 @@ eval/results/
 
 # law.go.kr에서 받은 원본 PDF (변환된 .md만 커밋)
 data/raw/*.pdf
+deploy/langfuse/.env
+.env.modal

@@ -3,7 +3,8 @@
 직원 2~5명을 둔 소상공인을 위한 **로컬 LLM 기반** 세무·노무 상담 에이전트.
 "주휴수당 얼마야?", "4명인데 연차 줘야 돼?" 같은 질문에 **정확한 계산**과 **법적 근거(조문)**를 함께 답한다.
 
-- 🔒 **외부 API 미사용**: LLM·임베딩 모두 로컬 실행. 급여·인사 데이터가 밖으로 나가지 않음
+- 🔒 **로컬 모드(기본)**: LLM·임베딩·관측(Langfuse)까지 모두 이 컴퓨터에서 실행. 급여·인사 데이터가 밖으로 나가지 않음
+- ☁️ **클라우드 모드(선택)**: 설정만 바꾸면 본인 Modal 계정의 GPU(vLLM)로 추론. 질문이 Modal로 가므로 실제 직원 데이터는 로컬 모드로 쓸 것
 - 🧮 **계산은 코드로**: LLM은 도구를 고르고 설명만, 금액은 검증된 함수가 계산 (단위 테스트로 보장)
 - 📚 **조문 인용 RAG**: 근로기준법·최저임금법·퇴직급여법을 조문 단위로 검색
 
@@ -26,7 +27,8 @@
 | 임베딩 | nlpai-lab/KURE-v1 | BGE-M3 기반 한국어 검색 특화, MIT 라이선스 |
 | 벡터 DB | Qdrant (로컬 모드) | Docker 없이 시작, 이후 서버 모드로 코드 변경 없이 전환 |
 | API / UI | FastAPI / Streamlit | |
-| 배포(예정) | vLLM on Modal (서버리스 GPU) | 사용 시에만 과금 |
+| 배포 (선택) | vLLM on Modal, L40S (`deploy/modal_vllm.py`) | 쓸 때만 과금, 5분 유휴 시 종료, API 키 필수 |
+| 관측 | Langfuse 셀프호스팅 (`deploy/langfuse/`) | 질문별 LLM 호출·도구 실행·지연을 로컬에 기록 |
 
 ## 시작하기 (macOS)
 
@@ -61,6 +63,34 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교 (dense / hybr
 
 > ⚠️ Qdrant 로컬 모드는 한 프로세스만 폴더를 열 수 있다. `ingest`는 API 서버를 끈 상태에서 실행할 것.
 
+## 클라우드 모드 (Modal + vLLM, 선택)
+
+```bash
+uv sync --group deploy
+uv run modal setup                                          # 브라우저로 Modal 계정 연결 (GPU는 결제 수단 등록 필요)
+uv run modal secret create tax-labor-vllm-key VLLM_API_KEY=<긴 무작위 문자열>
+uv run modal deploy deploy/modal_vllm.py                    # 출력되는 https://...modal.run 주소 확인
+# .env.modal (git 제외): LLM_BACKEND=vllm / LLM_BASE_URL=<주소>/v1 / LLM_MODEL=tax-qwen3.5-9b / LLM_API_KEY=<위 키>
+set -a; source .env.modal; set +a; uv run python -m eval.run_eval --label modal
+```
+
+- 주소는 공개되지만 vLLM `--api-key`로 키 없는 요청은 401로 막는다 (Modal 공식 예제는 인증 없이 열어 두므로 그대로 쓰지 말 것).
+- thinking 끄기 형식이 백엔드마다 달라 `app/llm.py`가 맞춰 보낸다 (Ollama `reasoning_effort`, vLLM `chat_template_kwargs.enable_thinking`).
+
+## 관측 (Langfuse 셀프호스팅, 선택)
+
+```bash
+# Docker 필요 (macOS는 OrbStack 권장)
+python deploy/langfuse/make_env.py                          # 무작위 비밀값 + 관리자 계정·API 키 자동 생성
+cd deploy/langfuse && docker compose up -d                  # http://localhost:3000 (포트는 모두 127.0.0.1에만 열림)
+uv sync --group observe
+# 앱 .env에 LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY / LANGFUSE_HOST=http://localhost:3000
+```
+
+질문 1건이 trace 1개로, 그 안에 LLM 호출(프롬프트·토큰·지연)과 도구 실행(인자·결과)이 기록된다. 키가 없으면 관측만 꺼지고 앱은 그대로 동작한다.
+`deploy/langfuse/docker-compose.yml`은 공식 파일 원본이고, 포트를 로컬에만 여는 것과 ai-gateway 끄기는 `docker-compose.override.yml`에 있다.
+Langfuse 서버 v4는 예전 조회 API(`/api/public/traces`)를 막아 두어 Python SDK v5(`/api/public/v2/...`)를 쓴다.
+
 ## 평가
 
 `eval/cases.jsonl` **50문항** (법령 17, 주휴수당 7, 가산수당 7, 최저임금 6, 4대보험 5, 되묻기 4, 근로계약서 4).
@@ -70,6 +100,20 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교 (dense / hybr
 - **수치·키워드**: 정답 금액이 답변에 있는지 ("215만 6,880원", "5만 6천 8백 80원" 표기도 인정)
 - **금지어**: 이전에 관찰된 틀린 설명 (예: "최저임금은 근로자 수에 따라 다르다")
 - **문서**: 근로계약서가 만들어져야 하는 문항에서 실제로 만들어졌는지
+
+### 로컬 vs 클라우드 (같은 Qwen3.5-9B, 50문항, 2026-12-14)
+
+| 실행 환경 | 모델 형태 | 통과율 | 도구 정확도 | p50 | p90 | 50문항 총 소요 |
+|---|---|---|---|---|---|---|
+| 로컬 Ollama (M5 Pro 24GB) | 4비트(nvfp4) | 94~98% (2회) | 100% | **5.5~6.0초** | 11~12초 | **5~6분** |
+| Modal vLLM 0.21 (L40S), CUDA graph 끔 | 원본 bf16 | 100% | 100% | 13.6초 | 25.8초 | 12분 51초 |
+| **Modal vLLM 0.21 (L40S), CUDA graph 켬 (채택)** | 원본 bf16 | 94% | 98% | **9.1초** | **14.1초** | **8분 15초** |
+
+- CUDA graph를 켜면(`FAST_BOOT=False`) p50이 13.6초 → 9.1초로 줄었다. 통과율 차이(100% vs 94%)는 같은 가중치에서 실행마다 생기는 흔들림이다 (CUDA graph는 계산 결과를 바꾸지 않는다).
+  그래도 로컬보다 느린 데에는 한국↔미국 동부 왕복(질문당 LLM 호출 2번)이 더해진다.
+- 양자화: 로컬 4비트 94~98%, 클라우드 원본 94~100%로, 이 평가셋에서는 뚜렷한 차이를 확인하지 못했다.
+- 콜드 스타트: 첫 배포 307초(모델 19GB 다운로드 포함), 이후 226초(Modal 볼륨에 캐시된 모델). 5분간 요청이 없으면 꺼진다.
+- 발견: "3년 근무 직원 연차 며칠?"에 모델이 직접 계산해 **20일**(정답 16일)로 답했다. 연차 계산 도구가 없어 LLM이 계산한 것으로, 도구 추가가 필요하다.
 
 ### 모델 비교 (2026-12-14)
 
@@ -130,7 +174,8 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교 (dense / hybr
 - [x] 4일차: 응답 속도 개선 (컨텍스트 8K, thinking 분리: 13.2초 → 5.9초)
 - [ ] 이후: 구조화 출력(guided decoding)으로 도구 호출 안정화, 모델 라우팅
 - [x] 5일차: 평가셋 50개로 확장, 모델 비교 (qwen3.5 9B/4B, gemma4 e4b) → 9B 유지
-- [ ] 6일차: vLLM + Modal 배포, Langfuse 관측
+- [x] 6일차: vLLM + Modal 배포(API 키, 유휴 종료), Langfuse 셀프호스팅 관측 → 로컬 vs 클라우드 비교
+- [ ] 이후: 연차 일수 계산 도구, 9B 환각(연장근로 한도) 대응
 - [ ] 7일차: 문서화, 데모 GIF
 - [ ] 이후: 도메인 LoRA 파인튜닝, 세무(부가세·원천세) 도구 확장
 

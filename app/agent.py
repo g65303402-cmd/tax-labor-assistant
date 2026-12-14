@@ -10,6 +10,7 @@ from datetime import date
 
 from app.config import settings
 from app.llm import chat
+from app.observability import observe
 from app.rag.retriever import SEARCH_TOOL_SCHEMA, search_law
 from app.tools.registry import TOOL_SCHEMAS, run_tool
 
@@ -43,6 +44,7 @@ def _parse(raw_args: str) -> dict | None:
     return args if isinstance(args, dict) else None
 
 
+@observe(name="tool", as_type="tool")
 def _execute(name: str, args: dict) -> dict:
     if name == "search_law":
         return search_law(**args)
@@ -64,6 +66,7 @@ def _finish(answer_text: str, trace: list, documents: list, draft: dict, started
     }
 
 
+@observe(name="answer")
 def answer(question: str, history: list | None = None, contract_draft: dict | None = None) -> dict:
     """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다."""
     system = f"{SYSTEM_PROMPT}\n\n오늘 날짜: {date.today():%Y-%m-%d} (\"12월 6일\"처럼 연도 없는 날짜는 오늘 이후 가장 가까운 날로 본다)"

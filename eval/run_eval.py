@@ -18,6 +18,7 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
+from app import observability
 from app.agent import answer
 from app.config import settings
 
@@ -136,6 +137,7 @@ def main() -> None:
         ])
         print(f"[{'✅' if row['pass'] else '❌'}] {c['id']:24} {row['tools']} 수치 {recall}{flags} | {row['latency_ms']}ms")
 
+    observability.flush()
     summary = summarize(rows, label)
     print("\n요약:", json.dumps(summary, ensure_ascii=False, indent=2))
     if args.only:

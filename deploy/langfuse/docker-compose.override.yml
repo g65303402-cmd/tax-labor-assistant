@@ -1,0 +1,13 @@
+# 원본 docker-compose.yml에 덮어쓰는 로컬 설정 (docker compose가 자동으로 함께 읽는다)
+# - 외부에 열려 있던 포트(웹 3000, MinIO 9090)를 이 컴퓨터(127.0.0.1)에서만 열리게 바꾼다
+# - 이 프로젝트에서 쓰지 않는 ai-gateway는 띄우지 않는다
+services:
+  langfuse-web:
+    ports: !override
+      - 127.0.0.1:3000:3000
+  minio:
+    ports: !override
+      - 127.0.0.1:9090:9000
+      - 127.0.0.1:9091:9001
+  langfuse-ai-gateway:
+    profiles: ["disabled"]
