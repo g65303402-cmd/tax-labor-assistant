@@ -26,12 +26,12 @@
 {"id": "ask-overtime", "category": "되묻기", "question": "시급 11,000원 알바가 연장으로 3시간 더 일했는데 수당 얼마예요?", "expected_tool": null, "expected_numbers": [], "expected_any": ["몇 명", "근로자 수", "5인"]}
 {"id": "ask-holiday", "category": "되묻기", "question": "알바 주휴수당 얼마 줘야 해요?", "expected_tool": null, "expected_numbers": [], "expected_any": ["시급", "몇 시간", "근무 시간", "근로시간"]}
 {"id": "ask-insurance", "category": "되묻기", "question": "직원 4대보험 얼마 떼야 해요?", "expected_tool": null, "expected_numbers": [], "expected_any": ["월급", "급여", "보수"]}
-{"id": "ask-annual-leave", "category": "되묻기", "question": "직원한테 연차 며칠 줘야 해요?", "expected_tool": null, "expected_numbers": [], "expected_any": ["몇 명", "5인", "근속", "근무 기간", "몇 년"]}
+{"id": "ask-annual-leave", "category": "되묻기", "question": "직원한테 연차 며칠 줘야 해요?", "expected_tool": null, "expected_numbers": [], "expected_any": ["몇 명", "5인", "근속", "근무 기간", "몇 년", "근로자 수", "계속근로"]}
 {"id": "contract-full-parttime", "category": "근로계약서", "question": "근로계약서 만들어줘. 행복카페(서울 마포구 합정동), 직원 이민수, 홀 서빙, 2026-12-20부터, 토일 10:00~18:00 휴게 1시간, 시급 10,500원, 월급날 매달 10일, 직원은 이 친구까지 3명.", "expected_tool": "generate_employment_contract", "expected_numbers": [], "expect_document": true}
 {"id": "contract-full-fulltime", "category": "근로계약서", "question": "정규직 근로계약서 작성해줘. 사업장 맛나식당, 근무지 부산 해운대구, 직원 박지은, 주방 보조, 2027-01-02 시작, 월~금 09:00~18:00 휴게 60분, 월급 230만원, 매월 25일 지급, 상시근로자 7명.", "expected_tool": "generate_employment_contract", "expected_numbers": [], "expect_document": true}
 {"id": "contract-partial", "category": "근로계약서", "question": "알바 근로계약서 하나 만들어줘.", "expected_tool": "generate_employment_contract", "expected_numbers": [], "expected_any": ["이름", "시작일", "시급", "근무"], "expect_document": false}
 {"id": "contract-short-break", "category": "근로계약서", "question": "근로계약서 만들어줘. 다온마트(대전 서구), 직원 최유나, 계산 업무, 2026-12-22부터, 월~금 09:00~18:00 휴게 30분, 시급 10,320원, 월급날 15일, 직원 4명.", "expected_tool": "generate_employment_contract", "expected_numbers": [], "expected_any": ["휴게", "54조"], "expect_document": true}
-{"id": "law-annual-leave-4", "category": "법령", "question": "직원 4명인데 연차 줘야 하나요?", "expected_tool": "search_law", "expected_numbers": ["제60조"]}
+{"id": "law-annual-leave-4", "category": "법령", "question": "직원 4명인데 연차 줘야 하나요?", "expected_tool": ["search_law", "annual_leave_days"], "expected_numbers": ["제60조"]}
 {"id": "law-severance", "category": "법령", "question": "알바가 1년 2개월 일하고 그만뒀는데 퇴직금 줘야 해요? 주 25시간 일했어요.", "expected_tool": "search_law", "expected_numbers": ["1년"]}
 {"id": "law-dismissal-notice", "category": "법령", "question": "직원 해고하려면 며칠 전에 말해야 해요?", "expected_tool": "search_law", "expected_numbers": ["30일"]}
 {"id": "law-final-pay", "category": "법령", "question": "퇴사한 직원 월급이랑 퇴직금 언제까지 정산해야 해요?", "expected_tool": "search_law", "expected_numbers": ["14일"]}
@@ -40,7 +40,7 @@
 {"id": "law-pay-day", "category": "법령", "question": "월급을 두 달에 한 번 몰아서 줘도 되나요?", "expected_tool": "search_law", "expected_numbers": [], "expected_any": ["매월 1회", "월 1회", "1회 이상"]}
 {"id": "law-severance-14h", "category": "법령", "question": "주 14시간 알바가 1년 넘게 일했는데 퇴직금 줘야 해요?", "expected_tool": "search_law", "expected_numbers": ["15시간"]}
 {"id": "law-severance-calc", "category": "법령", "question": "퇴직금은 어떻게 계산하는 거예요?", "expected_tool": "search_law", "expected_numbers": ["30일"]}
-{"id": "law-annual-leave-3y", "category": "법령", "question": "직원 5명 넘는 회사인데 3년 근무한 직원 연차는 며칠이에요?", "expected_tool": "search_law", "expected_numbers": ["16"]}
+{"id": "law-annual-leave-3y", "category": "연차", "question": "직원 5명 넘는 회사인데 3년 근무한 직원 연차는 며칠이에요?", "expected_tool": "annual_leave_days", "expected_numbers": ["16"]}
 {"id": "law-weekly-limit", "category": "법령", "question": "직원 7명인데 주 60시간 일 시켜도 되나요?", "expected_tool": "search_law", "expected_numbers": ["52시간"]}
 {"id": "law-harassment", "category": "법령", "question": "직장 내 괴롭힘 신고가 들어오면 사장은 뭘 해야 해요? 직원 12명이에요.", "expected_tool": "search_law", "expected_numbers": ["76조"]}
 {"id": "law-wage-statement", "category": "법령", "question": "임금명세서 꼭 줘야 하나요?", "expected_tool": "search_law", "expected_numbers": ["48조"]}
@@ -48,3 +48,7 @@
 {"id": "law-holiday-under5", "category": "법령", "question": "직원 3명인데 주휴수당도 안 줘도 되죠?", "expected_tool": "search_law", "expected_numbers": [], "expected_any": ["15시간", "적용"], "forbidden": ["주지 않아도 됩니다", "지급하지 않아도 됩니다"]}
 {"id": "law-dismissal-under5", "category": "법령", "question": "직원 4명인 가게도 해고예고는 해야 하나요?", "expected_tool": "search_law", "expected_numbers": ["30일"]}
 {"id": "law-minwage-2026", "category": "법령", "question": "올해 최저시급 얼마예요?", "expected_tool": ["search_law", "check_minimum_wage"], "expected_numbers": ["10,320"]}
+{"id": "leave-7months", "category": "연차", "question": "입사한 지 7개월 된 직원 연차 며칠 생겼어요? 직원은 8명이고 매달 개근했어요.", "expected_tool": "annual_leave_days", "expected_numbers": ["7일"]}
+{"id": "leave-10y", "category": "연차", "question": "직원 20명 회사인데 10년 근무한 직원 연차는 며칠이에요?", "expected_tool": "annual_leave_days", "expected_numbers": ["19일"]}
+{"id": "leave-parttime", "category": "연차", "question": "주 20시간 일하는 파트타이머가 3년 됐어요. 직원 6명인데 연차 얼마나 줘야 해요?", "expected_tool": "annual_leave_days", "expected_numbers": ["64시간"]}
+{"id": "leave-under5", "category": "연차", "question": "직원 3명인 가게에서 2년 일한 직원 연차는 며칠 줘야 해요?", "expected_tool": ["annual_leave_days", "search_law"], "expected_numbers": [], "expected_any": ["5인 미만", "5명 미만", "적용되지", "적용 대상이 아", "의무가 없"]}
