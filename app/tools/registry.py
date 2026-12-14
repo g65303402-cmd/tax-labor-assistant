@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from app.tools import contract, leave, payroll
+from app.tools import contract, leave, payroll, severance
 
 TOOL_FUNCTIONS = {
     **payroll.TOOL_FUNCTIONS,
     "generate_employment_contract": contract.generate_employment_contract,
     "annual_leave_days": leave.annual_leave_days,
+    "severance_pay": severance.severance_pay,
 }
-TOOL_SCHEMAS = [*payroll.TOOL_SCHEMAS, contract.TOOL_SCHEMA, leave.TOOL_SCHEMA]
+TOOL_SCHEMAS = [*payroll.TOOL_SCHEMAS, contract.TOOL_SCHEMA, leave.TOOL_SCHEMA, severance.TOOL_SCHEMA]
 
 
 def run_tool(name: str, arguments: dict) -> dict:
