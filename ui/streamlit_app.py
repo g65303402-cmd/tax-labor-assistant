@@ -8,7 +8,21 @@ API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 st.set_page_config(page_title="사장님 세무·노무 비서", page_icon="🧾")
 st.title("🧾 사장님 세무·노무 비서")
-st.caption("로컬 LLM으로 동작합니다. 입력한 내용은 외부로 전송되지 않습니다.")
+
+
+@st.cache_data(ttl=60)
+def backend() -> str:
+    try:
+        return httpx.get(f"{API_URL}/health", timeout=5).json().get("llm_backend", "ollama")
+    except httpx.HTTPError:
+        return "unknown"
+
+
+# 화면 안내는 서버의 실제 백엔드에 맞춘다 (클라우드 모드인데 "외부로 전송되지 않습니다"라고 하면 거짓말이 된다)
+if backend() == "vllm":
+    st.caption("☁️ 클라우드 모드: 질문이 본인 Modal 계정의 GPU 서버로 전송됩니다. 실제 직원 정보는 로컬 모드에서 쓰세요.")
+else:
+    st.caption("🔒 로컬 모드: 이 컴퓨터의 LLM으로 동작하며, 입력한 내용은 외부로 전송되지 않습니다.")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []

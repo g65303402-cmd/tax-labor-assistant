@@ -39,6 +39,8 @@ class WeeklyHolidayPayResult:
     weekly_holiday_pay: int
     # 결근으로 0원이어도 "개근했다면 얼마"를 LLM이 직접 계산하지 않도록 도구가 같이 알려준다
     pay_if_attended_all_days: int = 0
+    # LLM이 '주휴시간'을 '휴게시간'으로 바꿔 쓰는 등 설명을 틀리게 풀어 쓴 사례가 있어, 계산 근거 문장을 도구가 정한다
+    explanation: str = ""
     legal_basis: str = "근로기준법 제55조, 같은 법 시행령 제30조, 제18조 제3항"
 
 
@@ -46,14 +48,24 @@ def weekly_holiday_pay(
     hourly_wage: float, weekly_hours: float, attended_all_days: bool = True
 ) -> WeeklyHolidayPayResult:
     if weekly_hours < 15:
-        return WeeklyHolidayPayResult(False, "1주 소정근로시간이 15시간 미만이면 주휴수당이 없습니다.", 0.0, 0)
+        return WeeklyHolidayPayResult(
+            False, "1주 소정근로시간이 15시간 미만이면 주휴수당이 없습니다.", 0.0, 0,
+            explanation=f"주 {weekly_hours:g}시간 근무로 15시간 미만이라 주휴일·주휴수당이 적용되지 않습니다 (근로기준법 제18조 제3항).",
+        )
     hours = weekly_holiday_hours(weekly_hours)
     pay = int(round(hourly_wage * hours))
+    basis = (
+        f"주휴시간 = 주 {min(weekly_hours, 40):g}시간 ÷ 40 × 8시간 = {hours:g}시간, "
+        f"주휴수당 = 시급 {hourly_wage:,.0f}원 × 주휴시간 {hours:g}시간 = {pay:,}원"
+    )
     if not attended_all_days:
         return WeeklyHolidayPayResult(
-            False, "그 주의 소정근로일을 개근하지 않으면 주휴수당이 발생하지 않습니다.", 0.0, 0, pay_if_attended_all_days=pay
+            False, "그 주의 소정근로일을 개근하지 않으면 주휴수당이 발생하지 않습니다.", 0.0, 0, pay_if_attended_all_days=pay,
+            explanation=f"이번 주는 결근이 있어 0원입니다. 개근했다면 {basis}입니다.",
         )
-    return WeeklyHolidayPayResult(True, "주 15시간 이상, 개근 조건을 충족합니다.", round(hours, 2), pay, pay_if_attended_all_days=pay)
+    return WeeklyHolidayPayResult(
+        True, "주 15시간 이상, 개근 조건을 충족합니다.", round(hours, 2), pay, pay_if_attended_all_days=pay, explanation=basis + "."
+    )
 
 
 # ---------------------------------------------------------------------------
