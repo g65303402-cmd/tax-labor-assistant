@@ -10,9 +10,15 @@
   LLM_BASE_URL=https://<위 주소>/v1
   LLM_MODEL=tax-qwen3.5-9b
   LLM_API_KEY=<위 VLLM_API_KEY와 같은 값>
+프록시 인증 토큰 (필수: 없으면 요청이 컨테이너 앞 Modal 프록시에서 거부된다)
+  Modal 대시보드 → Settings → Proxy Auth Tokens 에서 토큰을 만든다.
+  .env.modal 에 MODAL_PROXY_KEY=<토큰 ID>, MODAL_PROXY_SECRET=<토큰 시크릿> 으로 넣는다.
+  앱은 이 값을 Modal-Key / Modal-Secret 헤더로 보낸다 (VLLM_API_KEY 인증과 별개로 이중 방어).
 
 비용·보안
 - 요청이 없으면 SCALEDOWN_MINUTES 뒤 컨테이너가 꺼져 GPU 과금이 멈춘다 (다음 요청은 콜드 스타트로 수십 초~수 분).
+- requires_proxy_auth=True: Modal-Key/Modal-Secret 헤더가 없는 요청은 Modal 프록시가 앞단에서 거부해 GPU가 깨어나지 않는다.
+- max_containers=1: 동시에 켜지는 GPU를 1대로 제한해 비용 폭주를 막는다.
 - 주소는 인터넷에 공개되므로 API 키 없이 부르면 vLLM이 401로 거부한다. Modal 공식 예제는 인증 없이 열어 두니 그대로 쓰지 말 것.
 - 질문 내용이 본인 Modal 계정의 GPU 컨테이너로 간다. 실제 급여·인사 데이터는 로컬(Ollama) 모드로 쓸 것.
 """
@@ -51,9 +57,11 @@ app = modal.App("tax-labor-vllm")
     timeout=30 * MINUTES,
     volumes={"/root/.cache/huggingface": hf_cache, "/root/.cache/vllm": vllm_cache},
     secrets=[modal.Secret.from_name("tax-labor-vllm-key")],  # VLLM_API_KEY
+    max_containers=1,  # 비용 보호: 동시에 켜지는 GPU 컨테이너를 1대로 제한
 )
 @modal.concurrent(max_inputs=16)
-@modal.web_server(port=VLLM_PORT, startup_timeout=15 * MINUTES)
+# requires_proxy_auth: 프록시 인증 토큰 헤더가 없는 요청은 컨테이너(GPU)를 깨우기 전에 거부
+@modal.web_server(port=VLLM_PORT, startup_timeout=15 * MINUTES, requires_proxy_auth=True)
 def serve():
     cmd = [
         "vllm", "serve", MODEL_NAME,

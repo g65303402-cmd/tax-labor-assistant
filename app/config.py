@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     # ollama(로컬, 기본) | vllm(deploy/modal_vllm.py로 띄운 Modal 서버). thinking 끄는 요청 형식이 다르다
     llm_backend: str = "ollama"
     llm_api_key: str = "local-no-key"  # vLLM 서버에 --api-key를 걸었으면 같은 값
+    # Modal 프록시 인증 토큰(deploy/modal_vllm.py의 requires_proxy_auth). 있으면 Modal-Key/Modal-Secret 헤더로 보낸다.
+    # 이 헤더가 없는 요청은 Modal이 컨테이너 앞에서 거부해 GPU를 깨우지 못한다 (비용 보호).
+    modal_proxy_key: str = ""
+    modal_proxy_secret: str = ""
     # 호출당 제한시간·재시도 (openai 기본값 600초·2회면 최악 30분 대기)
     llm_timeout_s: float = 120
     llm_max_retries: int = 1
@@ -26,6 +30,9 @@ class Settings(BaseSettings):
     llm_answer_reasoning_effort: str = "none"
     # 출력 검증(app/guardrails.py): 알려진 오답이 있으면 다시 쓰게 하고, 그래도 남으면 정정 문구를 붙인다
     guardrail_enabled: bool = True
+    # Langfuse에 질문·답변 본문을 남길지. false면 모든 문자열을 [가림]으로 바꾸고 숫자·구조(토큰·지연·도구 이름)만 남긴다.
+    # true여도 근로자·사업장 이름, 주민번호·전화번호·이메일, 계약서 본문은 가린다 (app/observability.py mask_pii).
+    langfuse_record_text: bool = True
 
     # 임베딩 (로컬 실행, Hugging Face에서 최초 1회 다운로드)
     embed_model: str = "nlpai-lab/KURE-v1"

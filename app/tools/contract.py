@@ -150,6 +150,13 @@ def generate_employment_contract(
         raise ValueError("근로 종료일이 시작일보다 앞섭니다.")
     if not 1 <= pay_day <= 31:
         raise ValueError("pay_day는 1~31 사이여야 합니다.")
+    # 터무니없는 값으로 계약서가 만들어지지 않게 범위를 확인한다 (보안 감사 지적: 임금 10^30원도 통과)
+    if not 1 <= wage_amount <= 100_000_000:
+        raise ValueError("임금 액수는 1원~1억 원 사이여야 합니다.")
+    if not 0 <= (employees or 0) <= 100_000:
+        raise ValueError("상시 근로자 수가 올바르지 않습니다.")
+    if not 0 <= break_minutes <= 24 * 60:
+        raise ValueError("휴게시간(분)이 올바르지 않습니다.")
 
     # 근로시간 (자정을 넘기는 근무도 처리)
     span = (_minutes(end_time) - _minutes(start_time)) % (24 * 60)

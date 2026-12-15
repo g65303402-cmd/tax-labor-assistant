@@ -55,7 +55,8 @@ for idx, m in enumerate(st.session_state.messages):
         st.markdown(m["content"])
         render_documents(m.get("documents", []), idx)
 
-if prompt := st.chat_input("예: 주 20시간 일하는 알바 시급 10,320원이면 주휴수당 얼마예요?"):
+# 서버는 2,000자를 넘는 질문을 받지 않는다 (app/main.py ChatRequest). 입력창에서 미리 막는다.
+if prompt := st.chat_input("예: 주 20시간 일하는 알바 시급 10,320원이면 주휴수당 얼마예요?", max_chars=2000):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
@@ -65,7 +66,10 @@ if prompt := st.chat_input("예: 주 20시간 일하는 알바 시급 10,320원�
         history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[:-1][-6:]]
         try:
             r = httpx.post(f"{API_URL}/chat", json={"message": prompt, "history": history, "contract_draft": st.session_state.contract_draft}, timeout=180)
-            res = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            try:
+                res = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            except ValueError:  # JSON이라면서 본문이 깨진 경우 traceback 대신 오류 안내로 처리
+                res = {}
         except httpx.TimeoutException:
             res, r = {"error": "응답이 너무 오래 걸려 중단했습니다. 다시 시도해 주세요."}, None
         except httpx.HTTPError:

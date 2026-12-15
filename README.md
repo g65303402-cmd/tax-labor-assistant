@@ -11,7 +11,7 @@
 
 | 지표 | 결과 | 근거 |
 |---|---|---|
-| 에이전트 평가 통과율 | **약 91~96%** (56문항, 실행마다 51~54/56 = 91.1~96.4%, 현재 채점기로 판정) | 도구·정답 수치·금지어·문서 생성을 모두 만족해야 통과. 같은 코드도 실행마다 1~3문항 흔들림 |
+| 에이전트 평가 통과율 | **약 91~98%** (56문항, 실행마다 51~55/56 = 91.1~98.2%, 현재 채점기로 판정) | 도구·정답 수치·금지어·문서 생성을 모두 만족해야 통과. 같은 코드도 실행마다 1~3문항 흔들림 |
 | 도구 선택 정확도 | **96~100%** | 계산 질문은 계산 도구, 법령 질문은 검색, 정보가 빠지면 되묻기 |
 | 법령 검색 hit@1 | **88~94%** (hit@3 100%) | 법령 원문 4개, 328청크 |
 | 응답 시간 (p50) | **5.1~6.4초** (로컬 M5 Pro) / 9.1초 (Modal L40S) | 질문당 LLM 호출 2번 (출력 검증이 다시 쓰게 하면 1번 추가) |
@@ -68,7 +68,7 @@ flowchart LR
 | 채점은 문장 단위 결론·금지어 판정 | 키워드 부분 일치 채점이 "17일"을 "7일"로, 엉뚱한 문장의 "적용됩니다"를 정답 결론으로 보아 점수가 부풀려졌다 |
 | 프롬프트에 법 규정 목록을 넣지 않는다 | 넣으니 도구 없이 답하거나 불필요하게 되묻는 일이 늘었고(87.5~91.1%) 목표 오답도 못 막았다 |
 | 알려진 오답은 출력 검증으로 막는다 | 프롬프트 규정 목록은 효과 없이 통과율만 떨어뜨렸다(87.5~91.1%) |
-| 클라우드 엔드포인트에 API 키 | Modal 공식 예제는 인증 없이 공개라 누구나 GPU 비용을 쓸 수 있다 |
+| 클라우드 엔드포인트에 API 키 + 프록시 인증 | Modal 공식 예제는 인증 없이 공개라 누구나 GPU 비용을 쓸 수 있다. API 키만으로는 인증 없는 요청도 GPU를 깨운다 |
 
 ## 기술 스택
 
@@ -78,7 +78,7 @@ flowchart LR
 | 임베딩·벡터 DB | nlpai-lab/KURE-v1, Qdrant 로컬 모드 |
 | API·UI | FastAPI, Streamlit |
 | 관측 | Langfuse v4 셀프호스팅 (docker compose, 포트는 127.0.0.1에만) |
-| 평가·테스트 | 자체 평가 스크립트(56문항, 검색 16문항), pytest 241개 |
+| 평가·테스트 | 자체 평가 스크립트(56문항, 검색 16문항), pytest 291개 |
 
 ## 실행하기 (macOS)
 
@@ -91,13 +91,13 @@ ollama pull qwen3.5:9b
 ollama create tax-qwen3.5:9b -f ollama/Modelfile
 
 # 3. 의존성 + 테스트
-cp .env.example .env
+cp .env.example .env && chmod 600 .env
 uv sync && uv run pytest
 
 # 4. 법령 색인: law.go.kr에서 법령 본문을 PDF로 받아 data/raw/에 둔 뒤 (data/raw/README.md)
 uv run python -m app.rag.pdf_to_md && uv run python -m app.rag.ingest
 
-# 5. 실행 → http://localhost:8501
+# 5. 실행 → http://localhost:8501 (Streamlit·API 모두 127.0.0.1에만 열림)
 ./start.sh
 
 # 6. 평가
@@ -107,8 +107,12 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 
 선택 기능:
 - **클라우드 모드(Modal + vLLM)**: [`deploy/modal_vllm.py`](deploy/modal_vllm.py) 위쪽 주석의 4단계 (계정 연결 → API 키 secret → 배포 → `.env.modal`)
+  - 프록시 인증: Modal 대시보드 Settings → Proxy Auth Tokens에서 토큰 생성 → `.env.modal`에 `MODAL_PROXY_KEY`/`MODAL_PROXY_SECRET` → `uv run modal deploy deploy/modal_vllm.py`.
+    엔드포인트는 `requires_proxy_auth=True`, `max_containers=1`이라 인증 없는 요청은 GPU를 깨우기 전에 거부된다. **재배포 전까지 기존 엔드포인트는 인증 없이 깨울 수 있다.**
 - **관측(Langfuse)**: Docker(OrbStack) 설치 후 `python deploy/langfuse/make_env.py && cd deploy/langfuse && docker compose up -d`,
   출력된 키를 `.env`에 넣으면 http://localhost:3000 에 질문별 trace가 쌓인다. 키가 없으면 관측만 꺼진다.
+  `docker compose`는 반드시 `deploy/langfuse` 폴더에서 실행해야 포트를 127.0.0.1에만 여는 override가 적용된다.
+  기록에서 근로자·사업장 이름, 근무 장소, 계약서 본문, 주민번호·전화·계좌·이메일은 가린다. **실제 직원 정보를 다룰 때는 `LANGFUSE_RECORD_TEXT=false`를 권장**한다 (모든 문자열을 가리고 숫자·구조만 남김).
 - **데모 GIF 다시 만들기**: 앱을 띄우고 `uv run playwright install chromium && uv run python scripts/record_demo.py`
 
 > Qdrant 로컬 모드는 한 프로세스만 색인 폴더를 열 수 있다. `ingest`와 평가는 API 서버를 끈 상태에서 실행한다.
@@ -124,6 +128,8 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 - 채점은 키워드 기반이라 한 문장 안의 이중 부정("…없다는 건 잘못 알려진 게 아닙니다")은 잡지 못한다. 결론 판정은 키워드 사전 기반이라 사전에 없는 표현('~규정입니다', '~불법입니다' 등)이나 첫 문장이 아닌 곳의 주어 없는 결론은 판정하지 못한다. 채점기 오판 사례: law-severance-14h에서 맞는 답의 조건 설명 문장("퇴직금을 받을 수 있는 조건은 다음과 같습니다")을 긍정 결론으로 읽어 "반대 결론 혼재"로 떨어뜨렸다(lawcalc-v3).
 - 근로계약서: 모델이 대화 기록을 보고 이전 직원 조건을 같은 호출에 다시 넣어 보내면 코드 초기화로 막지 못한다(프롬프트 규칙의 효과는 표본이 작아 단정하지 못함). 계약서 도구를 부르지 않고 '계약서 요약'을 지어낸 경우가 3번 중 1번 있었다(문서가 만들어지지 않아 내려받기 버튼이 없음). "홀 서빙 알바 홍길동…"처럼 쓰면 업무 내용을 넣지 못하고 되묻는다(규칙 유무 모두 0/3, 기존 문제). 이름 없이 "다른 알바 계약서도 만들어줘"라고 하면 이전 직원의 이름·조건이 남아 "새 대화 시작" 버튼에 기댄다.
 - 데모 GIF는 사이드바의 "새 대화 시작" 버튼이 생기기 전에 녹화했다.
+- Langfuse 기록 가리기: 첫 질문 문장에만 나온 이름은 가려지지 않는다 → 실제 직원 정보는 `LANGFUSE_RECORD_TEXT=false` 권장. 이름이 "대표" 같은 일반 단어면 다른 단어 일부도 가려진다.
+- Modal 프록시 인증은 코드에만 들어갔고 아직 재배포하지 않았다. 재배포 전까지 기존 엔드포인트는 인증 없이 깨울 수 있다.
 - 별표(예: 5인 미만 적용 조항을 정한 시행령 [별표 1])는 법령 PDF에 내용이 없어 직접 쓴 요약본에 의존한다.
 - 법제처 Open API는 인증 문제로 쓰지 못해 PDF를 수동으로 받아야 한다.
 - 다음: 키워드 채점과 출력 검증 규칙을 보조하는 LLM 판정, 구조화 출력(guided decoding)으로 도구 호출 안정화, 세무(부가세·원천세) 도구, 도메인 LoRA 비교
@@ -144,6 +150,7 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 | 추가 | 채점기 문장 단위 판정 (QA 검수 6회), 출력 검증(가드레일) |
 | 추가 | 법 계산 버그 수정(퇴직금 윤년, 최저임금 40시간 초과, 반올림 등) |
 | 추가 | 근로계약서 입력값 병합 수정(다른 직원 조건 섞임, 정규직+종료일 모순), 오류 안내(503/500 JSON), 새 대화 버튼 |
+| 추가 | 보안 보강: 127.0.0.1 바인딩, /chat 입력 검증, 도구 인자 제한, Langfuse 개인정보 가리기, Modal 프록시 인증 |
 </details>
 
 ## 주의
