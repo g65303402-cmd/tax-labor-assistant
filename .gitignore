@@ -12,3 +12,6 @@ eval/results/
 data/raw/*.pdf
 deploy/langfuse/.env
 .env.modal
+.claude/screenshots/
+.claude/.last_check
+.claude/settings.local.json

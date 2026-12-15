@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 린트·테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: 의존성 설치
+        run: uv sync --locked
+      - name: 환경변수 기본값
+        run: cp .env.example .env
+      - name: ruff
+        run: uv run ruff check .
+      - name: pytest
+        run: uv run pytest -q
+
+  security:
+    name: 보안 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # gitleaks가 전체 커밋 기록을 검사하도록
+      - uses: astral-sh/setup-uv@v6
+      - name: gitleaks (시크릿 유출)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: bandit (코드 취약점)
+        run: uvx bandit -r app -ll -ii
+      - name: pip-audit (의존성 취약점)
+        run: |
+          uv export --frozen --format requirements-txt --no-emit-project --all-groups -o requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt --disable-pip
