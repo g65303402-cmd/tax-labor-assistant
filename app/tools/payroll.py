@@ -7,12 +7,25 @@ LLM은 어떤 함수를 부를지 결정한 뒤 결과를 설명만 한다.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from decimal import ROUND_FLOOR, Decimal
+from dataclasses import dataclass, field
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from fractions import Fraction
 
 from app.tools.rates import CURRENT, EMPLOYMENT_STABILITY_RATES, Rates
 
 WEEKS_PER_MONTH = 365 / 7 / 12  # 약 4.345주
+FULL_TIME_WEEKLY_HOURS = 40
+
+
+def _won(amount: float) -> int:
+    """원 단위 반올림(0.5원은 올림). 파이썬 round()는 0.5를 짝수 쪽으로 보내 '이상 지급' 원칙에 어긋날 수 있다."""
+    return int(Decimal(str(amount)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _non_negative(**values: float) -> None:
+    bad = [k for k, v in values.items() if v < 0]
+    if bad:
+        raise ValueError(f"음수는 입력할 수 없습니다: {', '.join(bad)}")
 
 
 def _premium(base: float, rate: float) -> int:
@@ -47,13 +60,14 @@ class WeeklyHolidayPayResult:
 def weekly_holiday_pay(
     hourly_wage: float, weekly_hours: float, attended_all_days: bool = True
 ) -> WeeklyHolidayPayResult:
+    _non_negative(hourly_wage=hourly_wage, weekly_hours=weekly_hours)
     if weekly_hours < 15:
         return WeeklyHolidayPayResult(
             False, "1주 소정근로시간이 15시간 미만이면 주휴수당이 없습니다.", 0.0, 0,
             explanation=f"주 {weekly_hours:g}시간 근무로 15시간 미만이라 주휴일·주휴수당이 적용되지 않습니다 (근로기준법 제18조 제3항).",
         )
     hours = weekly_holiday_hours(weekly_hours)
-    pay = int(round(hourly_wage * hours))
+    pay = _won(hourly_wage * hours)
     basis = (
         f"주휴시간 = 주 {min(weekly_hours, 40):g}시간 ÷ 40 × 8시간 = {hours:g}시간, "
         f"주휴수당 = 시급 {hourly_wage:,.0f}원 × 주휴시간 {hours:g}시간 = {pay:,}원"
@@ -72,8 +86,16 @@ def weekly_holiday_pay(
 # 최저임금 (최저임금법, 고용노동부고시 제2025-47호)
 # ---------------------------------------------------------------------------
 def monthly_standard_hours(weekly_hours: float) -> int:
-    """월 소정근로시간 + 주휴시간 환산 (주 40시간이면 209시간)."""
-    return int(round((weekly_hours + weekly_holiday_hours(weekly_hours)) * WEEKS_PER_MONTH))
+    """월 소정근로시간 + 주휴시간 환산 (주 40시간이면 209시간).
+
+    (주 소정근로시간 + 주휴시간) × 365 ÷ 7 ÷ 12를 정수 시간으로 반올림한다. 고용노동부가 주 40시간을 209시간으로
+    고시하는 관행과 같다 (근거인 최저임금법 시행령 제5조 원문은 저장소에 없다). 부동소수점 오차 없이 분수로 계산한다.
+    """
+    week = Fraction(str(weekly_hours))
+    full = Fraction(FULL_TIME_WEEKLY_HOURS)  # 정수와 섞여 float가 되지 않게 분수로 맞춘다
+    holiday = Fraction(0) if week < 15 else min(week, full) / full * 8
+    monthly = (week + holiday) * 365 / 84
+    return int(Decimal(monthly.numerator) / Decimal(monthly.denominator) + Decimal("0.5"))
 
 
 @dataclass
@@ -85,12 +107,59 @@ class MinimumWageCheck:
     minimum_monthly: int
     compliant: bool
     shortfall_monthly: int
+    counted_weekly_hours: float = FULL_TIME_WEEKLY_HOURS  # 최저임금 비교에 넣은 1주 소정근로시간
+    notes: list = field(default_factory=list)
     legal_basis: str = "최저임금법 제6조, 고용노동부고시 제2025-47호"
 
 
-def check_minimum_wage(monthly_wage: int, weekly_hours: float = 40, rates: Rates = CURRENT) -> MinimumWageCheck:
-    """월급이 최저임금 이상인지 확인. monthly_wage에는 최저임금 산입 대상 임금만 넣는다."""
-    hours = monthly_standard_hours(weekly_hours)
+def check_minimum_wage(
+    monthly_wage: int,
+    weekly_hours: float = 40,
+    employees: int | None = None,
+    overtime_paid_separately: bool = False,
+    rates: Rates = CURRENT,
+) -> MinimumWageCheck:
+    """월급이 최저임금 이상인지 확인. monthly_wage에는 최저임금 산입 대상 임금만 넣는다.
+
+    주 40시간 초과 근무의 처리:
+    - 상시 4명 이하: 근로시간 제한(근로기준법 제50조)과 가산수당(제56조)이 적용되지 않으므로
+      약정한 시간 전부를 소정근로시간으로 보고 비교한다.
+    - 상시 5명 이상 또는 근로자 수 모름: 사장님이 말하는 월급은 보통 연장근로수당까지 포함한 총액이다.
+      그래서 최소 총액 = 최저시급 × (주 40시간 기준 월 시간 + 초과시간 × 1.5 × 365/84)와 비교한다
+      (연장근로 50% 가산: 근로기준법 제56조 제1항). 근로자 수를 모르면 이 엄격한 기준을 쓰고 안내를 붙인다.
+    - 연장근로수당을 따로 준다고 밝힌 경우(overtime_paid_separately)에만 월급을 주 40시간분 기본급으로 보고
+      40시간 기준과 비교한다 (소정근로시간 외 임금은 최저임금에 산입하지 않는다: 최저임금법 제6조 제4항 제1호).
+    """
+    _non_negative(monthly_wage=monthly_wage)
+    if weekly_hours <= 0:
+        raise ValueError("1주 소정근로시간은 0보다 커야 합니다.")
+    notes: list[str] = []
+    small = employees is not None and employees < 5
+    over = max(0.0, weekly_hours - FULL_TIME_WEEKLY_HOURS)
+    if over and not small:
+        base_hours = monthly_standard_hours(FULL_TIME_WEEKLY_HOURS)
+        counted = float(FULL_TIME_WEEKLY_HOURS)
+        if overtime_paid_separately:
+            hours = base_hours
+            notes.append(
+                f"연장근로수당을 따로 준다고 해서, 월급을 주 40시간분 기본급으로 보고 비교했습니다. "
+                f"초과 {over:g}시간분 연장근로수당(시급의 1.5배)은 별도로 지급해야 합니다."
+            )
+        else:
+            overtime_month = Decimal(str(over)) * Decimal("1.5") * Decimal(365) / Decimal(84)
+            hours = int((Decimal(base_hours) + overtime_month).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+            notes.append(
+                f"월급을 연장근로수당까지 포함한 총액으로 보고, 주 40시간분({base_hours}시간)에 "
+                f"초과 {over:g}시간의 1.5배를 월로 환산해 더한 {hours}시간분과 비교했습니다. "
+                "연장근로수당을 따로 준다면 기본급만으로 다시 비교해야 합니다."
+            )
+        if employees is None:
+            notes.append(
+                "상시 4명 이하 사업장이면 연장근로 가산이 없어 기준이 달라집니다. 근로자 수를 알려주면 다시 계산합니다."
+            )
+    else:
+        counted = weekly_hours
+        hours = monthly_standard_hours(weekly_hours)
     minimum_monthly = rates.minimum_hourly_wage * hours
     effective = monthly_wage / hours if hours else 0.0
     return MinimumWageCheck(
@@ -101,6 +170,8 @@ def check_minimum_wage(monthly_wage: int, weekly_hours: float = 40, rates: Rates
         minimum_monthly=minimum_monthly,
         compliant=monthly_wage >= minimum_monthly,
         shortfall_monthly=max(0, minimum_monthly - monthly_wage),
+        counted_weekly_hours=counted,
+        notes=notes,
     )
 
 
@@ -200,6 +271,10 @@ def overtime_pay(
     - holiday_hours: 휴일근로 시간 (8시간 이내 50%, 초과분 100% 가산)
     - employees: 상시 근로자 수. 5인 미만이면 가산수당 미적용(기본 시급만 지급).
     """
+    _non_negative(
+        hourly_wage=hourly_wage, overtime_hours=overtime_hours, night_hours=night_hours,
+        holiday_hours=holiday_hours, employees=employees,
+    )
     premium = employees >= 5
     if premium:
         ot = hourly_wage * overtime_hours * 1.5
@@ -213,7 +288,7 @@ def overtime_pay(
         night = 0.0
         hol = hourly_wage * holiday_hours
         explanation = "상시 5인 미만 사업장: 가산수당 규정이 적용되지 않아 일한 시간만큼 기본 시급으로 지급합니다."
-    return OvertimePayResult(premium, int(round(ot)), int(round(night)), int(round(hol)), int(round(ot + night + hol)), explanation)
+    return OvertimePayResult(premium, _won(ot), _won(night), _won(hol), _won(ot + night + hol), explanation)
 
 
 # ---------------------------------------------------------------------------
@@ -255,7 +330,15 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "monthly_wage": {"type": "integer", "description": "최저임금 산입 대상 월급(원)"},
-                    "weekly_hours": {"type": "number", "description": "1주 소정근로시간, 기본 40"},
+                    "weekly_hours": {"type": "number", "description": "1주 근로시간, 기본 40"},
+                    "employees": {
+                        "type": "integer",
+                        "description": "상시 근로자 수. 주 40시간을 넘게 일할 때만 쓴다(4명 이하면 모든 시간을, 5명 이상이면 연장 1.5배를 반영해 비교). 모르면 생략하고 묻지 않는다(엄격한 기준으로 계산). 주 40시간 이하면 생략한다",
+                    },
+                    "overtime_paid_separately": {
+                        "type": "boolean",
+                        "description": "월급과 별도로 연장근로수당을 따로 준다고 사용자가 밝힌 경우에만 true. 언급이 없으면 생략(월급을 연장수당 포함 총액으로 본다)",
+                    },
                 },
                 "required": ["monthly_wage"],
             },
