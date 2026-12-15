@@ -164,14 +164,35 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
     documents = []  # 계약서처럼 LLM을 거치지 않고 그대로 보여줄 문서
     draft = dict(contract_draft or {})
     started = time.perf_counter()
+    contract_log: list[dict] = []  # 계약서 생성 확인 가드레일 기록
+    nudge_step = -1  # 계약서 확인으로 도구를 다시 부르게 한 단계 (-1: 아직 안 함)
+    fake_answer = ""  # 다시 부르기 전의 원래 답 (단계가 바닥나면 경고와 함께 돌려준다)
 
     for step in range(MAX_STEPS):
-        # 첫 호출(도구 선택)은 기본 thinking, 도구 결과를 받은 뒤의 호출은 답변용 설정(기본: thinking 끔)
-        effort = None if step == 0 else settings.llm_answer_reasoning_effort
+        # 첫 호출(도구 선택)은 기본 thinking, 도구 결과를 받은 뒤의 호출은 답변용 설정(기본: thinking 끔).
+        # 계약서 확인으로 도구를 다시 부르게 한 직후에도 도구 선택이므로 thinking을 켠다.
+        effort = None if step in (0, nudge_step + 1) else settings.llm_answer_reasoning_effort
         msg = chat(messages, tools=ALL_TOOLS, reasoning_effort=effort).choices[0].message
         if not msg.tool_calls:
-            final, guard = _guard(messages, msg.content)
-            return _finish(final, trace, documents, draft, started, guard)
+            content = msg.content or ""
+            # 계약서가 만들어지지 않았는데 만들었다/요약이라고 답하면, 한 번은 도구를 부르게 하고 그래도 안 되면 경고를 붙인다
+            if settings.guardrail_enabled and not documents and guardrails.claims_contract(question, content):
+                # 마지막 단계에서 다시 부르면 반복이 끝나 답이 사라지므로, 그때는 바로 경고를 붙인다 (보안 감사 지적)
+                if nudge_step < 0 and step < MAX_STEPS - 1:
+                    nudge_step = step
+                    fake_answer = content
+                    contract_log.append({"rule": "fake_contract", "action": "retried"})
+                    messages += [
+                        {"role": "assistant", "content": content},
+                        {"role": "user", "content": guardrails.CONTRACT_NUDGE},
+                    ]
+                    continue
+                contract_log.append({"rule": "fake_contract", "action": "corrected"})
+                content = f"{guardrails.CONTRACT_NOT_MADE}\n\n{content}"
+            elif contract_log and documents:
+                contract_log.append({"rule": "fake_contract", "action": "rewritten"})  # 다시 시도해 실제 문서가 만들어짐
+            final, guard = _guard(messages, content)
+            return _finish(final, trace, documents, draft, started, contract_log + guard)
         messages.append(msg.model_dump(exclude_none=True))
         for call in msg.tool_calls:
             name, args = call.function.name, _parse(call.function.arguments)
@@ -198,4 +219,8 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
             trace.append({"tool": name, "arguments": json.dumps(args, ensure_ascii=False) if args else call.function.arguments, "result": result})
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result, ensure_ascii=False)})
 
+    if fake_answer and not documents:
+        # 다시 부른 뒤 단계가 바닥났으면 원래 답과 기록을 버리지 않고 경고를 붙여 돌려준다 (QA 지적)
+        contract_log.append({"rule": "fake_contract", "action": "corrected"})
+        return _finish(f"{guardrails.CONTRACT_NOT_MADE}\n\n{fake_answer}", trace, documents, draft, started, contract_log)
     return _finish("질문을 처리하지 못했습니다. 조금 더 구체적으로 질문해 주세요.", trace, documents, draft, started)

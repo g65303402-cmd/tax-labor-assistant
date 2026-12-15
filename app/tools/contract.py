@@ -52,7 +52,8 @@ TOOL_SCHEMA = {
                 "end_date": {"type": "string", "description": "근로 종료일 YYYY-MM-DD (기간제만)"},
                 "contract_type": {"type": "string", "enum": list(CONTRACT_TYPES), "description": "사용자가 계약 기간이나 종료일을 말했을 때만 fixed_term. 알바라는 말만으로는 정하지 말고 비워 둔다 (기본 permanent)"},
                 "workplace": {"type": "string", "description": "근무 장소"},
-                "job_description": {"type": "string", "description": "업무 내용"},
+                # 설명이 "업무 내용"뿐일 때는 모델이 "홀 서빙"을 너무 짧다고 보고 빼먹은 뒤 다시 물었다 (6번 중 3~4번)
+                "job_description": {"type": "string", "description": "업무 내용. 사용자가 말한 표현을 그대로 넣는다(예: '홀 서빙', '계산대'). 짧아도 충분하며 더 구체적으로 묻지 않는다"},
                 "work_days": {"type": "array", "items": {"type": "string", "enum": WEEKDAYS}, "description": "근무 요일"},
                 "start_time": {"type": "string", "description": "출근 시각 HH:MM"},
                 "end_time": {"type": "string", "description": "퇴근 시각 HH:MM"},
