@@ -179,7 +179,7 @@ def generate_employment_contract(
         if wage_amount < CURRENT.minimum_hourly_wage:
             warnings.append(f"시급 {_won(wage_amount)}은 {CURRENT.year}년 최저임금 {_won(CURRENT.minimum_hourly_wage)}보다 적습니다.")
     else:
-        mw = check_minimum_wage(wage_amount, weekly_hours)
+        mw = check_minimum_wage(wage_amount, weekly_hours, employees=employees)
         if not mw.compliant:
             warnings.append(
                 f"월급 {_won(wage_amount)}은 주 {weekly_hours:g}시간 기준 최저 월급 {_won(mw.minimum_monthly)}보다 "

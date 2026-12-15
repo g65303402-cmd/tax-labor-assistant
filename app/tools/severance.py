@@ -41,6 +41,20 @@ class SeverancePayResult:
     legal_basis: str = "근로자퇴직급여 보장법 제3조·제4조·제8조·제9조, 근로기준법 제2조"
 
 
+def one_year_end(start: date) -> date:
+    """입사일부터 센 1년이 끝나는 날 (민법 제157조·제160조: 초일 산입, 1년 뒤 해당일의 전날 만료,
+    해당일이 없으면 그 달 말일 만료). 예: 2023-03-01 → 2024-02-29, 2024-02-29 → 2025-02-28.
+
+    재직 일수 365일로 판정하면 2월 29일이 낀 해에 1년을 다 채우지 않은 사람도 대상이 된다 (QA 지적).
+    주의: 민법 원문은 저장소(data/raw)에 없어 조문 대조를 하지 못했다. 근로기준법·퇴직급여법에 기간 계산 규정이
+    없어 민법을 따른다는 일반 해석에 근거한다.
+    """
+    try:
+        return date(start.year + 1, start.month, start.day) - timedelta(days=1)
+    except ValueError:  # 2월 29일 입사 → 다음 해 2월에 해당일이 없음 → 2월 말일
+        return date(start.year + 1, 2, 28)
+
+
 def _minus_months(d: date, months: int) -> date:
     y, m = divmod(d.month - 1 - months, 12)
     year, month = d.year + y, m + 1
@@ -84,10 +98,15 @@ def severance_pay(
             raise ValueError("마지막 근무일이 입사일보다 앞섭니다.")
         service_days = (last - start).days + 1
         retire = last + timedelta(days=1)  # 퇴직일 = 마지막 근무일 다음 날
+        year_end = one_year_end(start)
+        full_year = last >= year_end
+        short_reason = f"입사일 {start} 기준 1년은 {year_end}까지 근무해야 채워지는데, 마지막 근무일이 {last}입니다"
     elif service_months is not None:
         if service_months < 0:
             raise ValueError("근속 개월은 0 이상이어야 합니다.")
         service_days = round(service_months * DAYS_PER_YEAR / 12)
+        full_year = service_months >= 12
+        short_reason = f"근속 {service_months}개월로 12개월 미만입니다"
         notes.append(f"입사일·퇴사일을 몰라 {service_months}개월을 {service_days}일로 근사했습니다. 날짜를 알면 정확해집니다.")
     else:
         # "퇴직금은 어떻게 계산해요?" 같은 일반 질문: 오류 대신 정해진 규칙 문장을 준다 (LLM이 조문을 지어낸 사례가 있었다)
@@ -97,10 +116,10 @@ def severance_pay(
         )
 
     deadline = (retire + timedelta(days=14)).isoformat() if retire else "퇴직일부터 14일 이내"
-    if service_days < DAYS_PER_YEAR:
+    if not full_year:
         return SeverancePayResult(
             False, "계속근로기간이 1년 미만이라 퇴직금 대상이 아닙니다 (퇴직급여법 제4조 제1항).", service_days, 0, 0, "-",
-            f"재직 {service_days}일로 1년(365일) 미만이라 퇴직금이 생기지 않습니다.", notes,
+            f"{short_reason}. 계속근로 1년 미만이라 퇴직금이 생기지 않습니다.", notes,
         )
     if weekly_hours < 15:
         return SeverancePayResult(
@@ -151,7 +170,7 @@ TOOL_SCHEMA = {
                     "description": "1주 소정근로시간. 질문에 나오면 그 값, 안 나오면 40",
                 },
                 "start_date": {"type": "string", "description": "입사일 YYYY-MM-DD (사용자가 날짜를 말한 경우)"},
-                "last_work_date": {"type": "string", "description": "마지막 근무일 YYYY-MM-DD (사용자가 날짜를 말한 경우)"},
+                "last_work_date": {"type": "string", "description": "마지막 근무일(근로계약 종료일) YYYY-MM-DD (사용자가 날짜를 말한 경우). 퇴직일(마지막 근무일 다음 날)이 아니다"},
                 "service_months": {"type": "integer", "description": "날짜 대신 근속 기간만 말하면 개월 수 (예: 1년 2개월 → 14)"},
                 "monthly_wage": {"type": "integer", "description": "최근 월급(세전, 원). 모르면 생략"},
                 "wages_last_3_months": {"type": "integer", "description": "최근 3개월 임금 총액(원). 사용자가 말한 경우에만"},
