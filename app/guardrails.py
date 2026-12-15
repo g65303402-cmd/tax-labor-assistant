@@ -166,3 +166,43 @@ def prepend_corrections(answer: str, violations: list[Rule]) -> str:
     """다시 써도 고쳐지지 않았을 때: 답변 앞에 정정 문구를 붙여 틀린 안내가 그대로 나가지 않게 한다."""
     notes = "\n".join(f"> ⚠️ {r.correction}" for r in violations)
     return f"{notes}\n\n{answer}"
+
+
+# ---------------------------------------------------------------------------
+# 계약서 생성 확인: 도구가 계약서를 만들지 않았는데 "계약서를 작성했다/요약"이라고 답하는 경우
+# (QA 3단계 확인: 새 직원 계약서 요청 3번 중 1번, 도구를 부르지 않고 '계약서 요약'을 지어냄)
+# 이 검사는 답변 문장만이 아니라 '이번 턴에 실제로 문서가 만들어졌는지'를 함께 봐야 해서 에이전트가 호출한다.
+# ---------------------------------------------------------------------------
+_CONTRACT_REQUEST = re.compile(r"계약서")
+# 계약서를 '만들어 달라'는 요청일 때만 검사한다. 법령 질문("작성해야 하나요?"), 검토·후속 질문("만든 계약서 요약해줘")은
+# 답에 "작성된 근로계약서"가 자연스럽게 나오므로 제외한다 (QA 지적: 오탐).
+_CONTRACT_MAKE_REQUEST = re.compile(r"(?:만들어|작성해|생성해|다시써|써)(?:줘|주세요|주실|줄래|달라|드려)")
+_CONTRACT_CLAIM = re.compile(
+    r"계약서요약"
+    r"|(?:작성|생성|완성)(?:된|한)(?:근로)?계약서"
+    r"|계약서(?:가|를|이|는)?(?:작성|생성|완성)(?:되었|됐|했|하였|완료|이완료)"
+    r"|계약서(?:가|를)?만들(?:었|어졌|어드렸)"
+)
+# "아직 만들어지지 않았다", "작성되면" 같은 부정·조건 문장은 주장이 아니다
+_CONTRACT_NOT_CLAIM = ("않았", "않습", "못했", "아직", "되면", "하면", "드리겠", "할게", "할수있", "전에")
+
+CONTRACT_NUDGE = (
+    "방금 답변은 계약서가 만들어진 것처럼 썼지만, 이번 대화에서 generate_employment_contract 결과로 계약서 문서가 "
+    "만들어지지 않았다. 지금까지 사용자가 말한 값으로 generate_employment_contract를 호출하고, "
+    "결과에 missing_fields가 있으면 그 항목만 물어본다. 계약서 내용을 직접 지어내지 않는다."
+)
+CONTRACT_NOT_MADE = (
+    "> ⚠️ 근로계약서는 아직 만들어지지 않았습니다. 계약서가 완성되면 화면에 계약서 본문과 내려받기 버튼이 따로 표시됩니다. "
+    "아래 내용은 참고용이며, 빠진 정보를 알려주시면 계약서를 만들어 드립니다."
+)
+
+
+def claims_contract(question: str, answer: str) -> bool:
+    """계약서 요청에 대해 '계약서를 만들었다/요약' 식으로 답했는지. 문서가 실제로 만들어졌는지는 호출하는 쪽이 본다."""
+    q = _normalize(question or "")
+    if not (_CONTRACT_REQUEST.search(q) and _CONTRACT_MAKE_REQUEST.search(q)):
+        return False
+    for s in _sentences(answer or ""):
+        if _CONTRACT_CLAIM.search(s) and not any(w in s for w in _CONTRACT_NOT_CLAIM):
+            return True
+    return False

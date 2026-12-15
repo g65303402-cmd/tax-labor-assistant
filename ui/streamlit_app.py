@@ -63,7 +63,8 @@ if prompt := st.chat_input("예: 주 20시간 일하는 알바 시급 10,320원�
 
     with st.chat_message("assistant"), st.spinner("계산하고 법령을 찾는 중..."):
         # LLM에는 role·content만 보낸다 (문서 본문은 보내지 않음)
-        history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[:-1][-6:]]
+        # 서버는 기록 한 개당 8000자까지 받는다 (app/main.py). 경고문이 붙은 긴 답도 잘라 보내 대화가 막히지 않게 한다.
+        history = [{"role": m["role"], "content": m["content"][:8000]} for m in st.session_state.messages[:-1][-6:]]
         try:
             r = httpx.post(f"{API_URL}/chat", json={"message": prompt, "history": history, "contract_draft": st.session_state.contract_draft}, timeout=180)
             try:
