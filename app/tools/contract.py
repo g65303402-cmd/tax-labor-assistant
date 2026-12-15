@@ -126,6 +126,9 @@ def generate_employment_contract(
         if values[key] is None or (key != "employees" and values[key] in ("", 0, []))
     ]
     contract_type = contract_type or ("fixed_term" if end_date else "permanent")
+    ignored_end_date = ""
+    if contract_type == "permanent" and end_date:  # "기간의 정함 없음"인데 종료일이 찍히는 모순을 막는다
+        ignored_end_date, end_date = end_date, ""
     if contract_type == "fixed_term" and not end_date:
         missing.append("근로 종료일 (기간을 정하지 않는 계약이면 '정함 없음'이라고 답하면 됨)")
     if contract_type not in CONTRACT_TYPES:
@@ -157,6 +160,10 @@ def generate_employment_contract(
     small = employees < 5
 
     warnings = []
+    if ignored_end_date:
+        warnings.append(
+            f"기간의 정함이 없는 계약이라 종료일({ignored_end_date})은 넣지 않았습니다. 기간제라면 계약 유형을 기간제로 알려주세요."
+        )
     # 휴게 (제54조, 5인 미만에도 적용)
     required_break = 60 if daily_hours >= 8 else 30 if daily_hours >= 4 else 0
     if break_minutes < required_break:

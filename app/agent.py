@@ -14,6 +14,7 @@ from app.config import settings
 from app.llm import chat
 from app.observability import observe
 from app.rag.retriever import SEARCH_TOOL_SCHEMA, search_law
+from app.tools import contract as contract_tool
 from app.tools.registry import TOOL_SCHEMAS, run_tool
 
 SYSTEM_PROMPT = """너는 한국 소상공인을 돕는 세무·노무 상담 비서다.
@@ -25,6 +26,8 @@ SYSTEM_PROMPT = """너는 한국 소상공인을 돕는 세무·노무 상담 �
 - 도구 결과에 없는 숫자나 조문을 지어내지 않는다. 도구 결과에 explanation이 있으면 계산 근거는 그 문장을 그대로 쓴다.
 - 근로계약서 요청이면 정보가 부족해도 질문하기 전에 먼저 generate_employment_contract를 호출한다.
   지금까지 대화에서 사용자가 말한 값은 모두 넣고, 말하지 않은 값은 지어내지 말고 비워 둔다.
+  단, 다른 근로자의 계약서를 새로 요청하면 이전 근로자의 근무 조건(시작일·요일·시간·휴게·임금·업무·계약 기간)은 넣지 않는다.
+  사업장 이름·근무 장소·근로자 수만 이어 쓴다. 사용자가 "같은 조건으로"라고 말한 경우에만 이전 조건을 넣는다.
   무엇을 물어볼지는 결과의 missing_fields만 따른다. 그 목록에 없는 항목(계약 유형, 주휴일, 4대보험, 지급 방법)은 묻지 않는다.
   계약서가 만들어지면 본문은 화면에 따로 표시되므로 다시 쓰지 말고, warnings가 있으면 먼저 알려준 뒤
   summary.facts의 문장만 근거로 요점을 설명한다 (facts에 없는 적용 여부나 조문은 말하지 않는다).
@@ -49,14 +52,59 @@ def _parse(raw_args: str) -> dict | None:
 
 @observe(name="tool", as_type="tool")
 def _execute(name: str, args: dict) -> dict:
-    if name == "search_law":
+    """도구를 실행한다. 인자 오류와 법령 검색 실패는 예외 대신 {"error": ...}로 돌려줘 LLM이 사용자에게 설명하게 한다.
+
+    계산 도구의 그 밖의 예외는 run_tool이 잡지 않으므로 /chat의 500 처리로 넘어간다.
+    """
+    if name != "search_law":
+        return run_tool(name, args)  # 계산 도구는 run_tool이 인자 오류를 {"error"}로 바꾼다
+    try:
         return search_law(**args)
-    return run_tool(name, args)
+    except (TypeError, ValueError) as e:  # LLM이 query 없이 부르거나 이상한 인자를 넣은 경우
+        return {"error": f"도구 인자 오류: {e}"}
+    except Exception:  # 색인 없음·임베딩 모델 오류 등. 내부 메시지는 기록만 하고 LLM에는 넘기지 않는다
+        log_.exception("법령 검색 실패")
+        return {"error": "법령 검색에 실패했습니다. 검색 없이 답할 수 없는 내용이면 그렇다고 알려준다."}
+
+
+# 계약서 입력값 중 사업장 공통 값. 다른 직원 계약서로 넘어가도 이 값만 이어 쓴다.
+_EMPLOYER_FIELDS = ("employer_name", "workplace", "employees")
+# 0이 올바른 값이 될 수 없는 항목. LLM이 모르는 값을 0으로 채워 보내도 이전 값을 지우지 않는다.
+_ZERO_IS_EMPTY = ("wage_amount", "pay_day")
+_CONTRACT_FIELDS = frozenset(contract_tool.TOOL_SCHEMA["function"]["parameters"]["properties"])
+
+
+def _same_person(a: str, b: str) -> bool:
+    """공백과 호칭(님·씨)만 다른 이름은 같은 사람으로 본다 (QA 지적: "홍길동님"을 다른 직원으로 보고 조건을 지움)."""
+    def norm(name: str) -> str:
+        return "".join(str(name).split()).removesuffix("님").removesuffix("씨")
+
+    return norm(a) == norm(b)
+
+
+def _is_empty(key: str, value: object) -> bool:
+    return value in (None, "", []) or (key in _ZERO_IS_EMPTY and value == 0)
 
 
 def _merge_draft(draft: dict, args: dict) -> dict:
-    """계약서 값은 LLM 기억에 맡기지 않는다. 이전 턴까지 모은 값에 이번에 새로 받은 값만 덮어쓴다."""
-    return {**draft, **{k: v for k, v in args.items() if v not in (None, "", [])}}
+    """계약서 값은 LLM 기억에 맡기지 않는다. 이전 턴까지 모은 값에 이번에 새로 받은 값만 덮어쓴다.
+
+    - 클라이언트가 돌려보낸 draft는 믿지 않고 도구 입력 항목만 남긴다.
+    - 근로자 이름이 바뀌면 다른 직원 계약서로 보고, 사업장 공통 값(_EMPLOYER_FIELDS)만 이어 쓴다.
+      (이전 직원의 근무 요일·임금이 새 직원 계약서에 그대로 들어가던 문제)
+    - 기간의 정함이 없는 계약으로 바꾸면 이전에 받은 종료일을 지운다.
+    """
+    base = {k: v for k, v in (draft or {}).items() if k in _CONTRACT_FIELDS}
+    new = {k: v for k, v in args.items() if k in _CONTRACT_FIELDS and not _is_empty(k, v)}
+    old_name, new_name = base.get("employee_name"), new.get("employee_name")
+    if old_name and new_name and not _same_person(old_name, new_name):
+        base = {k: v for k, v in base.items() if k in _EMPLOYER_FIELDS}
+    merged = {**base, **new}
+    if new.get("contract_type") == "permanent":
+        merged.pop("end_date", None)
+    elif "end_date" in new and "contract_type" not in new:
+        merged["contract_type"] = "fixed_term"
+    return merged
 
 
 @observe(name="guardrail", as_type="guardrail", capture_input=False)  # 대화 전체를 한 번 더 기록하지 않는다
@@ -129,9 +177,18 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
             if args is None:
                 result = {"error": "도구 인자가 올바른 JSON이 아닙니다."}
             else:
+                dropped_end = ""
                 if name == CONTRACT_TOOL:
+                    prev_end = draft.get("end_date", "")
                     draft = args = _merge_draft(draft, args)
+                    dropped_end = prev_end if prev_end and "end_date" not in draft else ""
                 result = _execute(name, args)
+                if dropped_end and isinstance(result.get("warnings"), list):
+                    # 병합 단계에서 종료일을 지웠으면 조용히 넘기지 않고 사용자에게 알린다 (QA 지적)
+                    result = {**result, "warnings": [
+                        f"기간의 정함이 없는 계약으로 바꿔 이전에 받은 종료일({dropped_end})을 지웠습니다. 기간제라면 알려주세요.",
+                        *result["warnings"],
+                    ]}
             if result.get("contract_markdown"):
                 documents.append({"title": "근로계약서", "markdown": result["contract_markdown"]})
                 result = {**result, "contract_markdown": "(계약서 본문은 사용자 화면에 따로 표시됨)"}
