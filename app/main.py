@@ -6,11 +6,11 @@ from typing import Literal
 
 import httpx
 import openai
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app import agent, observability
+from app import agent, observability, quota
 from app.config import settings
 from app.llm import proxy_headers
 from app.tools.registry import run_tool
@@ -75,8 +75,14 @@ class ToolRequest(BaseModel):
 
 
 @app.get("/health")
-def health():
-    """LLM 서버가 살아 있고 설정한 모델이 올라와 있는지 확인한다 (ollama: /api/tags, vllm: /v1/models)."""
+def health(deep: bool = True):
+    """LLM 서버가 살아 있고 설정한 모델이 올라와 있는지 확인한다 (ollama: /api/tags, vllm: /v1/models).
+
+    deep=false면 LLM 서버에 묻지 않고 설정만 돌려준다. 공개 데모에서 페이지를 열기만 해도
+    클라우드 GPU가 깨어나 과금되는 것을 막는다.
+    """
+    if not deep:
+        return {"status": "ok", "llm_backend": settings.llm_backend, "llm_model": settings.llm_model}
     try:
         if settings.llm_backend == "vllm":
             r = httpx.get(
@@ -100,11 +106,14 @@ def health():
 
 
 @app.post("/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, x_demo_client: str | None = Header(default=None, max_length=100)):
     """LLM 서버 장애는 503, 그 밖의 오류는 500으로 돌려준다. 둘 다 JSON {"error": ...}라 UI가 안내 문구를 띄울 수 있다.
 
     내부 예외 메시지(주소·키·경로가 들어갈 수 있음)는 응답에 넣지 않고 서버 로그에만 남긴다.
     """
+    # 공개 데모 질문 수 한도. X-Demo-Client는 UI가 프록시 헤더에서 읽은 방문자 IP (API는 컨테이너 밖에 열려 있지 않다)
+    if (blocked := quota.take(x_demo_client)) is not None:
+        return JSONResponse(status_code=429, content={"error": blocked})
     try:
         history = [h.model_dump() for h in req.history]
         return agent.answer(req.message, history, req.contract_draft)

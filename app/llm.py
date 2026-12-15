@@ -48,4 +48,6 @@ def chat(messages: list, tools: list | None = None, reasoning_effort: str | None
     kwargs.update(thinking_kwargs(effort))
     if tools:
         kwargs["tools"] = tools
+    if settings.llm_max_tokens > 0:
+        kwargs["max_tokens"] = settings.llm_max_tokens
     return get_client().chat.completions.create(**kwargs)

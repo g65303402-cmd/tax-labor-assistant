@@ -1,0 +1,76 @@
+/*
+ * "모던 장부" 테마 보조 스타일. 색·글꼴·모서리는 .streamlit/config.toml [theme]에서 정하고,
+ * 여기는 테마로 할 수 없는 것만 둔다. Streamlit 내부 클래스(.st-emotion-cache-*)는 쓰지 않고
+ * data-testid와 st.container(key=...)가 만드는 .st-key-* 선택자만 쓴다.
+ *
+ * 색: primary #0B7A5A(에메랄드), 카드 #F2F4F6, 본문 #191F28, 보조 글자 #4E5968, 주의 #B42318
+ */
+
+/* ---------- 머리말 ---------- */
+[data-testid="stHeading"] h1 { letter-spacing: -0.035em; padding-top: 0.25rem; }
+
+/* ---------- 첫 화면: 바로 물어보기 칩 ---------- */
+.st-key-quick-chips button {
+  background: #FFFFFF;
+  border: 1px solid #E5E8EB;
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  min-height: 2.5rem;
+  box-shadow: 0 1px 2px rgba(25, 31, 40, 0.04);
+}
+.st-key-quick-chips button:hover { border-color: #0B7A5A; color: #0B7A5A; }
+
+/* ---------- 첫 화면: 기능 소개 카드 (테두리 없이 회색 면) ---------- */
+.st-key-capabilities {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.25rem 1.5rem;
+}
+.st-key-capabilities h5 { padding-top: 0; }
+.cap-desc { display: block; color: #4E5968; }
+
+/* ---------- 사이드바 자주 묻는 질문 ---------- */
+.st-key-sidebar-quick button {
+  background: #FFFFFF;
+  border-radius: 0.75rem;
+  padding: 0.5rem 0.9rem;
+  box-shadow: 0 1px 3px rgba(25, 31, 40, 0.06);
+}
+
+/* ---------- 입력창 ---------- */
+[data-testid="stChatInput"] > div { box-shadow: 0 6px 24px rgba(25, 31, 40, 0.10); border: none; }
+
+/* ---------- 대화: 질문은 회색 말풍선, 답변은 흰 바탕 그대로 ---------- */
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarCustom"] [data-testid="stIconMaterial"]) {
+  border-radius: 1.25rem;
+}
+[data-testid="stChatMessage"][aria-label="Chat message from user"] {
+  background: #F7F8FA;
+  padding: 0.75rem 1rem;
+}
+
+/* ---------- 답변: 계산 결과 금액 카드 ---------- */
+[class*="st-key-result-"] {
+  border-radius: 1.25rem;
+  padding: 1rem 1.25rem 0.75rem;
+  margin-bottom: 0.25rem;
+}
+[class*="st-key-result-ok-"] { background: #E6F4EF; }
+[class*="st-key-result-ok-"] [data-testid="stMetricValue"] { color: #0B7A5A; }
+[class*="st-key-result-warn-"] { background: #FEF3F2; }
+[class*="st-key-result-warn-"] [data-testid="stMetricValue"] { color: #B42318; }
+[class*="st-key-result-"] [data-testid="stMetricLabel"] p { font-size: 0.95rem; font-weight: 600; color: #4E5968; }
+/* 캡션 기본 투명도(0.6)를 풀어 연한 초록 바탕에서도 계산식이 잘 읽히게 (#4E5968, 대비 6.3:1) */
+[class*="st-key-result-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+
+/* ---------- 계약서 미리보기 ---------- */
+[class*="st-key-document-"] { background: #FFFFFF; }
+
+/* ---------- 모바일(좁은 화면): 첫 화면을 짧게 해 입력창·칩이 한 화면에 들어오게 ---------- */
+@media (max-width: 640px) {
+  [data-testid="stHeading"] h1 { font-size: 1.75rem; }
+  /* 기능 소개는 바로 물어보기 칩과 겹치므로 좁은 화면에서는 숨긴다 (제목·칩·입력창이 첫 화면에 다 들어오게) */
+  .st-key-capabilities { display: none; }
+  .st-key-quick-chips button { min-height: 2.25rem; padding: 0.25rem 0.75rem; font-size: 0.9rem; }
+  [data-testid="stMetricValue"] { font-size: 1.875rem; }
+}
