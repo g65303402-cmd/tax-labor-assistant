@@ -31,6 +31,9 @@ SYSTEM_PROMPT = """너는 한국 소상공인을 돕는 세무·노무 상담 �
   무엇을 물어볼지는 결과의 missing_fields만 따른다. 그 목록에 없는 항목(계약 유형, 주휴일, 4대보험, 지급 방법)은 묻지 않는다.
   계약서가 만들어지면 본문은 화면에 따로 표시되므로 다시 쓰지 말고, warnings가 있으면 먼저 알려준 뒤
   summary.facts의 문장만 근거로 요점을 설명한다 (facts에 없는 적용 여부나 조문은 말하지 않는다).
+- 실수령액·월급 원천세는 net_pay, 4대보험만 물으면 social_insurance를 쓴다. 세율·세액은 도구 결과의 숫자만 쓴다.
+- 부가세는 일반·간이과세자 구분과 매출을, 종합소득세는 연 수입과 경비를 모르면 계산 도구를 부르지 말고 먼저 묻는다.
+- 신고·납부 기한이나 세금 일정을 물으면 과세 유형을 몰라도 tax_calendar를 부르고, 기한 날짜는 도구 결과에 있는 것만 쓴다.
 - 답변 끝에 "정확한 판단은 노무사·세무사 상담을 권장합니다."를 붙인다.
 - 한국어로 간결하게 답한다. 한자나 중국어 단어(几, 多少 등)를 섞지 않는다."""
 
@@ -158,7 +161,11 @@ def _finish(answer_text: str, trace: list, documents: list, draft: dict, started
 @observe(name="answer")
 def answer(question: str, history: list | None = None, contract_draft: dict | None = None) -> dict:
     """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다."""
-    system = f"{SYSTEM_PROMPT}\n\n오늘 날짜: {date.today():%Y-%m-%d} (\"12월 6일\"처럼 연도 없는 날짜는 오늘 이후 가장 가까운 날로 본다)"
+    today = date.today()
+    system = (
+        f"{SYSTEM_PROMPT}\n\n오늘 날짜: {today:%Y-%m-%d} (올해는 {today.year}년, 내년은 {today.year + 1}년, 작년은 {today.year - 1}년. "
+        "\"12월 6일\"처럼 연도 없는 날짜는 오늘 이후 가장 가까운 날로 본다)"
+    )
     messages = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": question}]
     trace = []
     documents = []  # 계약서처럼 LLM을 거치지 않고 그대로 보여줄 문서

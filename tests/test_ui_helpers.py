@@ -106,3 +106,28 @@ def test_qa_followups() -> None:
 
     assert client_from_headers({"X-Forwarded-For": "6.6.6.6, 203.0.113.7"}) == "203.0.113.7"
     assert client_from_headers({}) is None
+
+
+# --- 세무 도구 카드 (명세 '금액 카드' 표) ---
+def test_tax_cards() -> None:
+    from app.tools.registry import run_tool
+    from ui.view_helpers import result_cards
+
+    def card(tool: str, args: dict):
+        cards = result_cards([{"tool": tool, "result": run_tool(tool, args)}])
+        return (cards[0].metrics, cards[0].ok) if cards else None
+
+    assert card("net_pay", {"monthly_wage": 3_010_000}) == ([("실수령액 (월)", "2,635,750원"), ("세금·보험 공제", "374,250원")], True)
+    assert card("net_pay", {"monthly_wage": 3_000_000, "dependents": 0}) is None  # 오류 결과는 카드를 만들지 않는다
+    assert card("freelancer_withholding", {"payment": 1_000_000, "pay_date": "2026-12-20"}) == ([("원천징수 3.3%", "33,000원"), ("실지급액", "967,000원")], True)
+    high = card("freelancer_withholding", {"payment": 1_000_000, "pay_date": "2026-12-20", "fixed_schedule": True, "directed_work": True, "fixed_pay": True})
+    assert high is not None and high[1] is False
+    assert card("freelancer_withholding", {"payment": 1_000_000, "pay_date": "2027-01-05"}) == ([("원천징수", "2027년 세율 변경")], False)
+    assert card("vat_estimate", {"taxpayer_type": "simplified", "sales": 30_000_000, "industry": "retail_food", "period": "2026"})[0][0] == ("부가세", "납부 면제")
+    refund = card("vat_estimate", {"taxpayer_type": "general", "sales": 1_000_000, "purchases_with_invoice": 30_000_000, "period": "2026-2"})
+    assert refund[0][0][0] == "환급 예상" and refund[0][1] == ("신고 기한", "1월 25일")
+    assert card("vat_estimate", {"taxpayer_type": "general", "sales": 50_000_000, "purchases_with_invoice": 30_000_000, "purchases_include_vat": False, "period": "2026-2"})[0][0] == ("부가세 예상 납부", "2,000,000원")
+    assert card("income_tax_estimate", {"revenue": 60_000_000, "expenses": 25_000_000, "prepaid_tax": 1_800_000})[0] == [("종합소득세 (지방세 포함)", "4,141,500원"), ("추가 납부 예상", "1,965,000원")]
+    assert card("income_tax_estimate", {"revenue": 20_000_000, "expenses": 0, "prepaid_tax": 5_000_000})[0][1][0] == "환급 예상"
+    assert card("tax_calendar", {"months_ahead": 12})[0][0][0] == "다음 세무 기한"
+    assert result_cards([{"tool": "tax_calendar", "result": {"events": []}}]) == []

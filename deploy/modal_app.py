@@ -89,6 +89,8 @@ demo_image = (
     # 화면·글꼴·테마는 자주 바뀌므로 마지막에 붙인다 (재빌드 없이 배포 때 반영)
     .add_local_dir(ROOT / "ui", f"{REMOTE_ROOT}/ui", ignore=["**/__pycache__"])
     .add_local_dir(ROOT / "assets" / "fonts", f"{REMOTE_ROOT}/assets/fonts")
+    # 세무 도구 데이터 (간이세액표 CSV, 공휴일). 원본 PDF는 넣지 않는다
+    .add_local_dir(ROOT / "data" / "tax", f"{REMOTE_ROOT}/data/tax", ignore=["*.pdf"])
     .add_local_file(ROOT / ".streamlit" / "config.toml", f"{REMOTE_ROOT}/.streamlit/config.toml")
 )
 
