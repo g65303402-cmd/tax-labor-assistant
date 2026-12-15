@@ -1,0 +1,28 @@
+# 커밋·푸시 전에 자동으로 품질·보안 검사를 돌린다.
+# 설치(프로젝트마다 한 번): uvx pre-commit install --hook-type pre-commit --hook-type pre-push
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks  # API 키·토큰 등 시크릿 커밋 차단
+
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.10
+    hooks:
+      - id: bandit  # 코드 보안 취약점 (중간 이상 심각도·신뢰도만)
+        args: ["-ll", "-ii"]
+        files: ^app/
+
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (프로젝트 버전)
+        entry: uv run --quiet ruff check
+        language: system
+        types: [python]
+      - id: pytest
+        name: pytest (push 전에만)
+        entry: uv run --quiet pytest -q -x
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

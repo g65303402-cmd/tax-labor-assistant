@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -34,8 +33,8 @@ class Rates:
 
     # 국민연금 기준소득월액 상·하한 (매년 7월 변경).
     # TODO: 국민연금공단 고시값을 확인한 뒤 입력. None이면 상·하한을 적용하지 않는다.
-    pension_base_min: Optional[int] = None
-    pension_base_max: Optional[int] = None
+    pension_base_min: int | None = None
+    pension_base_max: int | None = None
 
     @property
     def long_term_care_ratio_of_health(self) -> float:
