@@ -58,11 +58,12 @@ def _execute(name: str, args: dict) -> dict:
     """
     if name != "search_law":
         return run_tool(name, args)  # 계산 도구는 run_tool이 인자 오류를 {"error"}로 바꾼다
+    query = args.get("query")  # 스키마에 있는 query만 받는다 (top_k 같은 내부 매개변수는 무시)
+    if not isinstance(query, str) or not query.strip():
+        return {"error": "도구 인자 오류: query(검색할 내용)가 필요합니다."}
     try:
-        return search_law(**args)
-    except (TypeError, ValueError) as e:  # LLM이 query 없이 부르거나 이상한 인자를 넣은 경우
-        return {"error": f"도구 인자 오류: {e}"}
-    except Exception:  # 색인 없음·임베딩 모델 오류 등. 내부 메시지는 기록만 하고 LLM에는 넘기지 않는다
+        return search_law(query=query[:500])
+    except Exception:  # 색인 없음·임베딩·리랭커 오류 등. 라이브러리 메시지는 기록만 하고 LLM·Langfuse에는 넘기지 않는다
         log_.exception("법령 검색 실패")
         return {"error": "법령 검색에 실패했습니다. 검색 없이 답할 수 없는 내용이면 그렇다고 알려준다."}
 

@@ -1,3 +1,7 @@
 [client]
 # 개발용 Deploy 버튼·메뉴를 숨긴다 (데모·실사용 화면)
 toolbarMode = "minimal"
+
+[server]
+# 같은 와이파이의 다른 기기에서 접속하지 못하게 이 컴퓨터(루프백)로만 연다
+address = "127.0.0.1"

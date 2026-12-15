@@ -12,15 +12,24 @@ from app.observability import openai_client_class
 BACKENDS = ("ollama", "vllm")
 
 
+def proxy_headers() -> dict[str, str]:
+    """Modal 프록시 인증 헤더. 토큰이 설정돼 있을 때만 보낸다 (LLM 호출과 /health가 함께 쓴다)."""
+    if settings.modal_proxy_key and settings.modal_proxy_secret:
+        return {"Modal-Key": settings.modal_proxy_key, "Modal-Secret": settings.modal_proxy_secret}
+    return {}
+
+
 @lru_cache
 def get_client():
     if settings.llm_backend not in BACKENDS:
         raise ValueError(f"llm_backend는 {BACKENDS} 중 하나여야 합니다: {settings.llm_backend}")
+    headers = proxy_headers()
     return openai_client_class()(
         base_url=settings.llm_base_url,
         api_key=settings.llm_api_key,
         timeout=settings.llm_timeout_s,
         max_retries=settings.llm_max_retries,
+        default_headers=headers or None,
     )
 
 

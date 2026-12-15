@@ -14,11 +14,19 @@ TOOL_FUNCTIONS = {
 TOOL_SCHEMAS = [*payroll.TOOL_SCHEMAS, contract.TOOL_SCHEMA, leave.TOOL_SCHEMA, severance.TOOL_SCHEMA]
 
 
+# 도구별로 LLM·API가 넘길 수 있는 인자. 스키마에 없는 내부 매개변수(rates 등)는 받지 않는다 (보안 감사 지적).
+ALLOWED_ARGS = {s["function"]["name"]: frozenset(s["function"]["parameters"]["properties"]) for s in TOOL_SCHEMAS}
+
+
 def run_tool(name: str, arguments: dict) -> dict:
-    """LLM이 요청한 도구를 실행하고 JSON 직렬화 가능한 dict로 돌려준다."""
+    """LLM이 요청한 도구를 실행하고 JSON 직렬화 가능한 dict로 돌려준다. 스키마에 없는 인자는 버린다."""
     fn = TOOL_FUNCTIONS.get(name)
     if fn is None:
         return {"error": f"알 수 없는 도구: {name}"}
+    if not isinstance(arguments, dict):
+        return {"error": "도구 인자는 객체(JSON object)여야 합니다."}
+    allowed = ALLOWED_ARGS.get(name, frozenset())
+    arguments = {k: v for k, v in arguments.items() if k in allowed}
     try:
         return asdict(fn(**arguments))
     except (TypeError, ValueError) as e:

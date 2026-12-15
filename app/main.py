@@ -1,15 +1,18 @@
 """FastAPI 서버. 실행: uv run uvicorn app.main:app --reload"""
 import logging
+import re
 from contextlib import asynccontextmanager
+from typing import Literal
 
 import httpx
 import openai
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app import agent, observability
 from app.config import settings
+from app.llm import proxy_headers
 from app.tools.registry import run_tool
 
 
@@ -23,10 +26,48 @@ app = FastAPI(title="세무·노무 AI 비서", version="0.1.0", lifespan=lifesp
 log = logging.getLogger(__name__)
 
 
+# 채팅 템플릿 특수 토큰(<|im_start|> 등)을 글자로 넣어 가짜 system 턴을 만드는 것을 막는다 (보안 감사 지적)
+_SPECIAL_TOKEN = re.compile(r"<\|[^|<>]{1,40}\|>")
+
+
+def _strip_special_tokens(text: str) -> str:
+    return _SPECIAL_TOKEN.sub("", text)
+
+
+class HistoryItem(BaseModel):
+    # system·tool 역할을 끼워 넣어 시스템 프롬프트를 덮어쓰지 못하게 user·assistant만 받는다 (보안 감사 지적)
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+    @field_validator("content")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        return _strip_special_tokens(v)
+
+
 class ChatRequest(BaseModel):
-    message: str
-    history: list[dict] = []
-    contract_draft: dict = {}  # 이전 응답의 contract_draft를 그대로 돌려보낸다
+    message: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryItem] = Field(default=[], max_length=20)  # UI는 최근 6개만 보낸다
+    contract_draft: dict = Field(default={}, max_length=30)  # 이전 응답의 contract_draft를 그대로 돌려보낸다
+
+    @field_validator("message")
+    @classmethod
+    def _clean_message(cls, v: str) -> str:
+        return _strip_special_tokens(v)
+
+    @field_validator("contract_draft")
+    @classmethod
+    def _small_draft(cls, v: dict) -> dict:
+        """계약서 입력값은 짧은 글자·숫자·요일 목록뿐이다. 큰 값은 받지 않는다 (마스킹·도구 처리 시간 보호)."""
+        for key, value in v.items():
+            if isinstance(value, str) and len(value) > 500:
+                raise ValueError(f"contract_draft.{key}가 너무 깁니다.")
+            if isinstance(value, list) and (len(value) > 7 or any(not isinstance(x, str) or len(x) > 10 for x in value)):
+                raise ValueError(f"contract_draft.{key} 목록이 올바르지 않습니다.")
+            if isinstance(value, dict):
+                # pydantic은 ValueError만 422로 바꾼다 (TypeError는 500이 된다)
+                raise ValueError(f"contract_draft.{key}에 중첩 객체는 넣을 수 없습니다.")  # noqa: TRY004
+        return v
 
 
 class ToolRequest(BaseModel):
@@ -39,7 +80,9 @@ def health():
     try:
         if settings.llm_backend == "vllm":
             r = httpx.get(
-                f"{settings.llm_base_url}/models", headers={"Authorization": f"Bearer {settings.llm_api_key}"}, timeout=10
+                f"{settings.llm_base_url}/models",
+                headers={"Authorization": f"Bearer {settings.llm_api_key}", **proxy_headers()},  # 프록시 인증 없으면 Modal이 거부
+                timeout=10,
             )
             models = [m["id"] for m in r.json().get("data", [])]
         else:
@@ -63,7 +106,8 @@ def chat(req: ChatRequest):
     내부 예외 메시지(주소·키·경로가 들어갈 수 있음)는 응답에 넣지 않고 서버 로그에만 남긴다.
     """
     try:
-        return agent.answer(req.message, req.history, req.contract_draft)
+        history = [h.model_dump() for h in req.history]
+        return agent.answer(req.message, history, req.contract_draft)
     except openai.APIError:  # 연결 실패·시간 초과·LLM 서버 오류 응답
         log.exception("LLM 호출 실패")
         return JSONResponse(
