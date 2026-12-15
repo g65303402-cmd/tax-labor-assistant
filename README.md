@@ -1,5 +1,7 @@
 # 🧾 사장님 세무·노무 AI 비서
 
+[![CI](https://github.com/g65303402-cmd/tax-labor-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/g65303402-cmd/tax-labor-assistant/actions/workflows/ci.yml)
+
 직원 2~5명을 둔 소상공인을 위한 **로컬 LLM 노무 상담 에이전트**.
 "주휴수당 얼마야?", "4명인데 연차 줘야 돼?", "알바 근로계약서 만들어줘" 같은 질문에 **함수로 계산한 정확한 값**과 **법 조문 근거**를 함께 답한다.
 
