@@ -2,6 +2,7 @@
 import io
 
 import pytest
+from docx.oxml.ns import qn
 
 from app.documents import parse_markdown, to_docx, to_pdf
 from app.tools.contract import generate_employment_contract
@@ -91,3 +92,50 @@ def test_docx_strips_control_characters():
 
     doc = Document(io.BytesIO(to_docx("**김\x00민\x01수** (이하 \"근로자\")")))
     assert doc.paragraphs[0].text.startswith("김민수")
+
+
+def test_pdf_formal_layout(contract_md):
+    # 공식 문서 모양: 서명란 안내 글자, 가운데 체결일, 쪽 번호
+    from pypdf import PdfReader
+
+    text = PdfReader(io.BytesIO(to_pdf(contract_md))).pages[0].extract_text()
+    assert text.count("(서명 또는 인)") == 2  # 사업주·근로자 서명 칸
+    assert "(서명)" not in text
+    assert "근로계약서 · 1 / 1" in " ".join(text.split())  # 바닥글 쪽 번호
+
+
+def test_pdf_page_numbers_on_every_page():
+    from pypdf import PdfReader
+
+    long_md = "# 근로계약서\n\n" + "\n".join(f"{i}. **항목**: {'긴 내용 ' * 30}" for i in range(1, 40))
+    reader = PdfReader(io.BytesIO(to_pdf(long_md)))
+    assert len(reader.pages) >= 2
+    last = len(reader.pages)
+    for n, page in enumerate(reader.pages, start=1):
+        assert f"{n} / {last}" in page.extract_text()
+
+
+def test_docx_formal_layout(contract_md):
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    doc = Document(io.BytesIO(to_docx(contract_md)))
+    title = doc.paragraphs[0]
+    assert title.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert title._p.pPr.find(qn("w:pBdr")) is not None  # 제목 아래 이중선
+    date_para = next(p for p in doc.paragraphs if p.text.endswith("일") and p.text[:4].isdigit())
+    assert date_para.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    table = doc.tables[0]
+    assert table.style.name == "Table Grid"  # 모든 칸 테두리
+    assert [c.text for c in table.rows[2].cells] == ["서명", "(서명 또는 인)", "(서명 또는 인)"]
+    assert table.rows[2].height > table.rows[1].height  # 서명 칸은 크게
+    footer_xml = doc.sections[0].footer._element.xml
+    assert "PAGE" in footer_xml and "NUMPAGES" in footer_xml  # 쪽 번호 필드
+
+
+def test_signature_table_detection():
+    from app.documents import is_date_line, is_signature_table
+
+    assert is_signature_table([["구분", "사업주", "근로자"], ["이름", "a", "b"]])
+    assert not is_signature_table([["항목", "값"]])
+    assert is_date_line("2027년 01월 04일") and not is_date_line("2027년 01월 04일부터 기간의 정함 없이")

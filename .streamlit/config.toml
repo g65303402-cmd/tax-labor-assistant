@@ -6,30 +6,40 @@ toolbarMode = "minimal"
 # 같은 와이파이의 다른 기기에서 접속하지 못하게 이 컴퓨터(루프백)로만 연다
 address = "127.0.0.1"
 
-# 디자인 방향: "신뢰감 있는 업무용". 남색 primary 1개 + 회색 중립색.
-# 대비(흰 배경 기준): 본문 #1F2937 약 14.7:1, primary #1E3A5F 약 11.6:1, 링크 #1D4E89 약 8.6:1 (모두 WCAG AA 이상)
+# 디자인 방향: "모던 장부". 흰 바탕 + 회색 채움 카드, 에메랄드 primary 1개, 굵은 숫자로 계산 결과를 강조한다.
+# 대비(흰 배경 기준): 본문 #191F28 약 16.6:1, primary #0B7A5A 약 5.3:1 (모두 WCAG AA 이상)
+# 테마로 안 되는 부분(카드 채움, 금액 카드, 모바일 첫 화면)은 ui/style.css에 있다
 [theme]
 base = "light"
-primaryColor = "#1E3A5F"
+primaryColor = "#0B7A5A"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3F5F8"
-textColor = "#1F2937"
-linkColor = "#1D4E89"
-borderColor = "#D5DBE3"
-showWidgetBorder = true
-blueColor = "#1E3A5F"
-blueBackgroundColor = "#E8EEF5"
-blueTextColor = "#1E3A5F"
-# 외부 CDN 글꼴을 불러오지 않는다 (로컬 우선). Pretendard가 설치된 PC면 그것을, 없으면 OS 기본 한글 글꼴을 쓴다
+secondaryBackgroundColor = "#F2F4F6"
+textColor = "#191F28"
+linkColor = "#0B7A5A"
+borderColor = "#E5E8EB"
+showWidgetBorder = false
+greenColor = "#0B7A5A"
+greenBackgroundColor = "#E6F4EF"
+greenTextColor = "#0B7A5A"
+# 안내(st.info)는 파란색 대신 중립 회색으로 (primary 1개 + 중립색 원칙)
+blueColor = "#4E5968"
+blueBackgroundColor = "#F2F4F6"
+blueTextColor = "#333D4B"
+# 외부 CDN 글꼴을 불러오지 않는다 (개인정보·로컬 우선). Pretendard가 설치된 PC면 그것을, 없으면 OS 기본 한글 글꼴을 쓴다
 font = "Pretendard, 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif"
 headingFont = "Pretendard, 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif"
 baseFontSize = 16
 # 제목은 3단계까지만 쓴다
-headingFontSizes = ["1.875rem", "1.375rem", "1.125rem"]
-headingFontWeights = [700, 650, 600]
-baseRadius = "0.5rem"
+headingFontSizes = ["2.25rem", "1.375rem", "1.125rem"]
+headingFontWeights = [800, 700, 700]
+baseRadius = "1rem"
+buttonRadius = "0.75rem"
+# 계산 결과 금액 카드(st.metric)를 크게 보여준다
+metricValueFontSize = "2.25rem"
+metricValueFontWeight = 800
+showSidebarBorder = false
 
 [theme.sidebar]
-backgroundColor = "#F5F7FA"
-secondaryBackgroundColor = "#E9EDF2"
-borderColor = "#D5DBE3"
+backgroundColor = "#F9FAFB"
+secondaryBackgroundColor = "#F2F4F6"
+borderColor = "#E5E8EB"

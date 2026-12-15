@@ -4,6 +4,7 @@ dense는 "직원 내보내려면" ↔ "해고" 같은 뜻 매칭에, BM25는 "�
 리랭커(cross-encoder)는 질문과 조문을 한 번에 읽고 관련도를 매겨 최종 순서를 정한다.
 """
 import atexit
+import threading
 from functools import lru_cache
 
 from qdrant_client import QdrantClient
@@ -15,8 +16,17 @@ from app.rag.embedder import embed
 MODES = ("dense", "hybrid", "hybrid_rerank")
 
 
-@lru_cache
+_qdrant_lock = threading.Lock()
+
+
 def get_qdrant() -> QdrantClient:
+    """Qdrant 로컬 클라이언트를 한 번만 연다. 미리 불러오기 스레드와 첫 요청이 동시에 열면 폴더 잠금 오류가 날 수 있어 잠근다 (QA)."""
+    with _qdrant_lock:
+        return _open_qdrant()
+
+
+@lru_cache
+def _open_qdrant() -> QdrantClient:
     client = QdrantClient(path=settings.qdrant_path)
     atexit.register(client.close)  # 종료 시점의 Qdrant 정리 오류 메시지 방지
     return client

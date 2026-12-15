@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     # Langfuse에 질문·답변 본문을 남길지. false면 모든 문자열을 [가림]으로 바꾸고 숫자·구조(토큰·지연·도구 이름)만 남긴다.
     # true여도 근로자·사업장 이름, 주민번호·전화번호·이메일, 계약서 본문은 가린다 (app/observability.py mask_pii).
     langfuse_record_text: bool = True
+    # 공개 데모 질문 수 상한 (app/quota.py). 0 = 제한 없음. 하루 기준은 한국 시간 자정.
+    demo_daily_limit: int = 0  # 전체 방문자 합계
+    demo_ip_daily_limit: int = 0  # 방문자(IP)별
+    # 카운터를 둘 Modal Dict 이름. 비우면 프로세스 메모리(재시작하면 0, 로컬 전용)
+    demo_quota_dict: str = ""
+    # 답변 하나의 최대 생성 토큰 (0 = 서버 기본). 공개 데모에서 긴 출력으로 GPU를 오래 잡는 것을 막는다
+    llm_max_tokens: int = 0
 
     # 임베딩 (로컬 실행, Hugging Face에서 최초 1회 다운로드)
     embed_model: str = "nlpai-lab/KURE-v1"
