@@ -224,3 +224,52 @@ def test_special_tokens_are_stripped(monkeypatch):
     }
     assert client.post("/chat", json=body).status_code == 200
     assert "<|" not in seen["message"] and "<|" not in seen["history"][0]["content"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("freelancer_withholding", {"payment": 1_000_000, "pay_date": "2026-12-20"}),
+        ("vat_estimate", {"taxpayer_type": "general", "sales": 30_000_000, "sales_include_vat": False}),
+        ("income_tax_estimate", {"revenue": 60_000_000, "expenses": 25_000_000}),
+        ("tax_calendar", {"months_ahead": 1}),
+    ],
+)
+def test_tax_tools_drop_internal_params(tool, args):
+    """세무 도구도 모델이 내부 인자(rates·today·table)를 넣으면 버리고 정상 계산한다."""
+    r = run_tool(tool, {**args, "rates": "가짜", "today": "1999-01-01", "table": "가짜"})
+    assert "error" not in r, r
+    assert r.get("basis_label") == "2026년 기준"
+
+
+def test_tax_tools_reject_bad_types():
+    """금액 자리에 글자·음수를 넣으면 계산하지 않고 오류를 돌려준다."""
+    assert "error" in run_tool("vat_estimate", {"taxpayer_type": "general", "sales": "많이"})
+    assert "error" in run_tool("income_tax_estimate", {"revenue": -1, "expenses": 0})
+    assert "error" in run_tool("freelancer_withholding", {"payment": 10**15})
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("vat_estimate", {"taxpayer_type": "general", "sales": 1_000, "period": 123}),
+        ("vat_estimate", {"taxpayer_type": "general", "sales": 1_000, "period": ["x"]}),
+        ("vat_estimate", {"taxpayer_type": "general", "sales": 1_000, "period": "2026-3"}),
+        ("net_pay", {"monthly_wage": 3_000_000, "dependents": 10**6}),
+        ("net_pay", {"monthly_wage": 3_000_000, "children": 10**6}),
+        ("net_pay", {"monthly_wage": 3_000_000, "withholding_ratio": 100.0}),
+        ("income_tax_estimate", {"revenue": 1, "expenses": 0, "dependents": 10**6}),
+    ],
+)
+def test_tax_tools_odd_types_return_error(tool, args):
+    """보안 감사에서 500으로 새거나 말이 안 되는 값을 계산하던 입력: 모두 {"error"}."""
+    assert "error" in run_tool(tool, args)
+
+
+def test_broken_wage_csv_is_wage_table_error(tmp_path, monkeypatch):
+    from app.tools import withholding
+
+    (tmp_path / "broken.csv").write_text("min_k,max_k\n770,abc\n", encoding="utf-8")
+    monkeypatch.setattr(withholding, "TAX_DATA_DIR", tmp_path)
+    with pytest.raises(withholding.WageTableError):
+        withholding.load_wage_table.__wrapped__("broken.csv", 646)

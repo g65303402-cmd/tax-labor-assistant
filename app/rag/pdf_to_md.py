@@ -117,6 +117,9 @@ def main() -> None:
     if not pdfs:
         raise SystemExit(f"{settings.raw_dir}에 PDF가 없습니다. law.go.kr에서 법령 본문을 PDF로 저장해 넣으세요.")
     for pdf in pdfs:
+        if re.search(r" \(\d+\)\.pdf$", pdf.name):  # 브라우저가 같은 파일을 두 번 받으면 붙이는 " (1)" 사본은 건너뛴다
+            print(f"건너뜀 (중복 다운로드 사본): {pdf.name}")
+            continue
         convert(pdf)
 
 

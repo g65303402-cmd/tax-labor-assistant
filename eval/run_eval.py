@@ -30,6 +30,17 @@ ACTION_TOOLS = set(TOOL_FUNCTIONS)  # 계산·계약서 도구 전부 (법령 �
 # 단위(억·만·천·백)가 하나라도 붙은 금액: "215만6880", "5만6천8백80", "2천만", "1억2000만500" (공백·쉼표 제거 후)
 _KOREAN_AMOUNT = re.compile(r"\d+(?:억|만|천|백)(?:\d*(?:억|만|천|백))*\d*")
 _TOKEN = re.compile(r"(\d+)?(억|만|천|백)?")
+# 소수점이 붙은 억·만 단위: "376.5만" = 3765000, "1.2억" = 120000000 (세무 답변에서 관찰, 2026-12-17)
+_DECIMAL_AMOUNT = re.compile(r"(?<![\d.])(\d+)\.(\d+)(억|만)")
+
+
+def _decimal_to_digits(m: re.Match) -> str:
+    """소수 억·만 금액을 원 단위 숫자로. 원 단위로 나누어떨어지지 않으면 그대로 둔다."""
+    whole, frac, unit = m.groups()
+    scale = 10**8 if unit == "억" else 10**4
+    if len(frac) > len(str(scale)) - 1:
+        return m.group(0)
+    return str(int(whole) * scale + int(frac) * scale // 10 ** len(frac))
 
 
 def _korean_to_digits(s: str) -> str:
@@ -86,6 +97,7 @@ _AFFIRM = (
 def normalize(text: str) -> str:
     """수치 비교용 정규화: 모든 공백·쉼표·마크다운 기호 제거, 억/만/천/백 단위 금액은 숫자로 풀어 쓴다."""
     compact = _SPACE.sub("", _MARKUP.sub("", text)).replace(",", "")
+    compact = _DECIMAL_AMOUNT.sub(_decimal_to_digits, compact)
     return _KOREAN_AMOUNT.sub(lambda m: _korean_to_digits(m.group(0)), compact)
 
 

@@ -14,3 +14,11 @@
 {"id": "r-pay-day", "query": "월급을 두 달에 한 번 줘도 되나요?", "expected": ["제43조(임금"]}
 {"id": "r-insurance", "query": "4대보험 요율 알려주세요", "expected": ["4대보험 요율"]}
 {"id": "r-meal", "query": "식대도 보험료에 포함돼요?", "expected": ["4대보험 요율"]}
+{"id": "r-tax-withholding-due", "query": "직원 월급에서 뗀 세금은 언제까지 내야 해요?", "expected": ["제128조(원천징수세액의 납부) 소득세법"]}
+{"id": "r-tax-freelancer-rate", "query": "프리랜서한테 돈 줄 때 3% 떼는 근거가 뭐예요?", "expected": ["제129조(원천징수세율) 소득세법"]}
+{"id": "r-tax-wage-table", "query": "월급 원천세는 간이세액표로 계산하나요?", "expected": ["제189조(간이세액표) 소득세법 시행령", "제194조(근로소득 간이세액표의 적용) 소득세법 시행령"]}
+{"id": "r-tax-vat-rate", "query": "부가세 세율이 몇 퍼센트예요?", "expected": ["제30조(세율) 부가가치세법"]}
+{"id": "r-tax-vat-filing", "query": "부가세 확정신고는 언제까지 해요?", "expected": ["제49조(확정신고와 납부) 부가가치세법"]}
+{"id": "r-tax-simplified-threshold", "query": "간이과세자 기준 매출이 얼마예요?", "expected": ["제109조(간이과세의 적용 범위) 부가가치세법 시행령"]}
+{"id": "r-tax-simplified-exempt", "query": "간이과세자인데 매출이 적으면 부가세 안 내도 되나요?", "expected": ["제69조(간이과세자에 대한 납부의무의 면제) 부가가치세법"]}
+{"id": "r-tax-income-filing", "query": "종합소득세 신고 기간이 언제예요?", "expected": ["제70조(종합소득과세표준 확정신고) 소득세법"]}

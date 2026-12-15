@@ -84,6 +84,45 @@ def _card(tool: str, r: dict) -> ResultCard | None:
             # 임금을 몰라 0원이 온 경우 '퇴직금 0원'으로 읽히지 않게 글자로 보여준다 (QA 심각)
             return ResultCard([("퇴직금", "지급 대상")], "금액은 최근 3개월 임금을 알려주면 계산됩니다.")
         return ResultCard([("퇴직금", "지급 대상 아님")], r.get("reason", ""), ok=False)
+    if tool == "net_pay":
+        return ResultCard(
+            [("실수령액 (월)", won(r.get("net_pay"))), ("세금·보험 공제", won(r.get("total_deduction")))],
+            f"{r.get('explanation', '')} · {r.get('basis_label', '')}",
+        )
+    if tool == "freelancer_withholding":
+        if r.get("rate_status") == "changed_2027":
+            return ResultCard([("원천징수", "2027년 세율 변경")], " ".join(r.get("warnings") or []), ok=False)
+        risk = r.get("worker_risk") or {}
+        high = isinstance(risk, dict) and risk.get("level") == "high"
+        caption = risk.get("message", "") if high else r.get("explanation", "")
+        return ResultCard([("원천징수 3.3%", won(r.get("total_withholding"))), ("실지급액", won(r.get("net_payment")))], caption, ok=not high)
+    if tool == "vat_estimate":
+        if r.get("exempt"):
+            metrics = [("부가세", "납부 면제")]
+        elif r.get("refund"):
+            metrics = [("환급 예상", won(r.get("refund_amount")))]
+        else:
+            metrics = [("부가세 예상 납부", won(r.get("payable")))]
+        due = r.get("filing_deadline")
+        if isinstance(due, str) and len(due) == 10:
+            metrics.append(("신고 기한", f"{int(due[5:7])}월 {int(due[8:10])}일"))
+        return ResultCard(metrics, r.get("explanation", ""))
+    if tool == "income_tax_estimate":
+        total = r.get("calculated_tax"), r.get("local_income_tax")
+        if not all(_positive(x) or x == 0 for x in total):
+            return None
+        refund = _positive(r.get("refund_expected"))
+        second = ("환급 예상", won(r.get("refund_expected"))) if refund else ("추가 납부 예상", won(r.get("additional_payment")))
+        return ResultCard([("종합소득세 (지방세 포함)", won(sum(total))), second], f"대략치 · {r.get('basis_label', '')}")
+    if tool == "tax_calendar":
+        events = [e for e in (r.get("events") or []) if isinstance(e, dict)]
+        if not events:
+            return None
+        first = events[0]
+        due = str(first.get("date", ""))
+        when = f"{int(due[5:7])}월 {int(due[8:10])}일" if len(due) == 10 else due
+        rest = f"이후 일정 {len(events) - 1}건" if len(events) > 1 else "다른 일정 없음"
+        return ResultCard([("다음 세무 기한", when)], f"{first.get('title', '')} · {rest}")
     if tool == "annual_leave_days":
         if r.get("applies"):
             hours, days = r.get("hours"), r.get("days", 0)
