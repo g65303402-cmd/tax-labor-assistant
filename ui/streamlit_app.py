@@ -1,8 +1,14 @@
 """채팅 UI. 실행: uv run streamlit run ui/streamlit_app.py"""
 import os
+import sys
+from pathlib import Path
 
 import httpx
 import streamlit as st
+
+# streamlit은 ui/ 폴더만 불러오기 경로에 넣으므로, 계약서 PDF·워드 변환(app/documents.py)을 쓰려고 프로젝트 루트를 추가한다
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.documents import contract_filename, pdf_unsupported_chars, to_docx, to_pdf
 
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 
@@ -38,15 +44,47 @@ with st.sidebar:
         st.rerun()
 
 
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)  # 이름이 든 파일을 오래 들고 있지 않게 (보안 감사)
+def contract_pdf(markdown: str, title: str) -> bytes:
+    """화면이 다시 그려질 때마다 PDF를 새로 만들지 않도록 같은 본문은 캐시한다."""
+    return to_pdf(markdown, title)
+
+
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)  # 이름이 든 파일을 오래 들고 있지 않게 (보안 감사)
+def contract_docx(markdown: str, title: str) -> bytes:
+    """워드 파일도 같은 본문이면 캐시한 것을 쓴다."""
+    return to_docx(markdown, title)
+
+
 def render_documents(documents: list[dict], msg_index: int) -> None:
     """계약서 같은 문서는 LLM 답변과 따로, 도구가 만든 그대로 보여준다."""
     for i, doc in enumerate(documents):
         with st.container(border=True):
             st.markdown(doc["markdown"])
-        st.download_button(
-            f"📄 {doc['title']} 내려받기 (.md)", doc["markdown"], file_name=f"{doc['title']}.md",
-            mime="text/markdown", key=f"doc-{msg_index}-{i}",
-        )
+        name = contract_filename(doc["markdown"], doc["title"])
+        pdf_col, docx_col, _ = st.columns([1, 1, 2])
+        # 변환이 실패해도 대화 화면 전체가 막히지 않게 버튼별로 따로 처리한다 (QA 지적)
+        with pdf_col:
+            try:
+                st.download_button(
+                    "📄 PDF로 내려받기", contract_pdf(doc["markdown"], doc["title"]), file_name=f"{name}.pdf",
+                    mime="application/pdf", key=f"doc-pdf-{msg_index}-{i}", type="primary", width="stretch",
+                )
+            except Exception:  # noqa: BLE001 - 어떤 변환 오류든 화면은 계속 보여야 한다
+                st.warning("PDF를 만들지 못했습니다. 워드 파일로 내려받아 주세요.")
+        with docx_col:
+            try:
+                st.download_button(
+                    "📝 워드로 내려받기", contract_docx(doc["markdown"], doc["title"]), file_name=f"{name}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    key=f"doc-docx-{msg_index}-{i}", width="stretch",
+                )
+            except Exception:  # noqa: BLE001
+                st.warning("워드 파일을 만들지 못했습니다.")
+        if missing := pdf_unsupported_chars(doc["markdown"]):
+            st.caption(
+                f"PDF 글꼴에 없는 글자({' '.join(missing[:5])})는 PDF에서 '?'로 표시됩니다. 워드 파일에는 그대로 들어갑니다."
+            )
 
 
 # 다운로드 버튼을 누르면 화면이 다시 그려지므로, 문서도 대화 기록에 저장해 두고 매번 다시 그린다
