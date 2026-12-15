@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-UI_URL = "http://localhost:8501"
+UI_URL = "http://127.0.0.1:8501"  # 서버는 127.0.0.1에만 열린다 (보안 보강)
 OUT = Path(__file__).resolve().parent.parent / "docs" / "images"
 VIEWPORT = {"width": 1100, "height": 1250}
 GIF_WIDTH = 820
