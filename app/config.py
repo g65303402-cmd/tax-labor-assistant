@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     # 답변 하나의 최대 생성 토큰 (0 = 서버 기본). 공개 데모에서 긴 출력으로 GPU를 오래 잡는 것을 막는다
     llm_max_tokens: int = 0
 
+    # 직원·급여 저장 (app/store, docs/specs/2026-12-17-employee-store.md)
+    # 공개 데모 여부. true면 직원 정보를 세션별 메모리에만 두고 파일을 만들지 않는다.
+    # demo_daily_limit 등은 "0 = 무제한"이라 데모 판별에 쓸 수 없어 따로 둔다.
+    demo_mode: bool = False
+    business_db_path: str = str(ROOT / "storage" / "business.db")  # 평문 SQLite, 권한 600 (FileVault에 맡김)
+    max_employees: int = 500  # 로컬 직원 수 상한 (입력 폭주 방지)
+    demo_max_sessions: int = 50  # 메모리에 두는 데모 세션 수 상한 (넘으면 가장 오래 안 쓴 세션부터 폐기)
+    demo_session_ttl_s: int = 3600  # 마지막 요청 뒤 이 시간이 지나면 데모 세션 폐기
+    demo_max_employees: int = 10  # 데모 세션당 직원 수 (시드 4명 포함)
+    # 로컬 모드에서 받는 Host 헤더. 다른 웹페이지가 DNS 리바인딩으로 직원 API를 부르는 것을 막는다 (데모 모드는 검사 안 함)
+    allowed_hosts: list[str] = ["127.0.0.1", "localhost"]
+
     # 임베딩 (로컬 실행, Hugging Face에서 최초 1회 다운로드)
     embed_model: str = "nlpai-lab/KURE-v1"
 

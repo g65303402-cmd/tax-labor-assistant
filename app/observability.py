@@ -12,6 +12,7 @@ import re
 from functools import lru_cache
 
 from app.config import settings
+from app.pii import PII_PATTERNS
 
 log = logging.getLogger(__name__)
 
@@ -20,12 +21,7 @@ MASK = "[가림]"
 _PII_KEYS = frozenset({"employee_name", "employer_name", "workplace", "contract_markdown", "markdown"})
 # 문장 속에서 가리는 패턴: 주민등록번호, 휴대전화·일반 전화번호, 계좌번호, 이메일.
 # 모든 반복에 상한을 둔다. 상한 없는 [\w.+-]+@ 패턴은 긴 입력 하나로 서버를 수십 분 멈췄다 (보안 감사 지적).
-_PII_PATTERNS = (
-    re.compile(r"(?<!\d)\d{6}[ -]?[1-8]\d{6}(?!\d)"),  # 주민등록번호 (하이픈·공백 유무)
-    re.compile(r"(?<!\d)(?:\+82[ -]?|0)1[016789][ .-]?\d{3,4}[ .-]?\d{4}(?!\d)"),  # 휴대전화 (+82 포함)
-    re.compile(r"(?<!\d)0\d{1,2}[ )-]\d{3,4}[ .-]\d{4}(?!\d)"),  # 일반 전화 02-123-4567, 02)123-4567
-    re.compile(r"(?<!\d)\d{3,6}-\d{2,6}-\d{4,8}(?!\d)"),  # 계좌번호 (마지막 4자리 이상이라 날짜는 제외)
-)
+_PII_PATTERNS = PII_PATTERNS  # app/pii.py (직원 저장소와 같은 패턴)
 _EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,4}")
 MAX_MASK_TEXT = 20_000  # 이보다 긴 문자열은 검사하지 않고 통째로 가린다 (처리 시간 상한)
 

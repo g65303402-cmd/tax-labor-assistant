@@ -81,6 +81,7 @@ demo_image = (
     # - LLM_MAX_TOKENS는 넣지 않는다: 법령 검색 뒤 두 번째 호출의 프롬프트가 약 4,500토큰이라 4096을 더하면
     #   vLLM 컨텍스트 8192를 넘겨 400으로 거절된다 (QA 실측). GPU 점유는 하루 한도와 LLM_TIMEOUT_S로 제한한다.
     .env({
+        "DEMO_MODE": "true",  # 직원·급여 API를 세션별 메모리 저장소(가상 직원)로 (DB 파일 없음)
         "DEMO_SESSION_LIMIT": "5",
         "DEMO_DAILY_LIMIT": "100",
         "DEMO_IP_DAILY_LIMIT": "10",
@@ -141,7 +142,11 @@ class Demo:
     @modal.enter(snap=False)
     def start_api(self) -> None:
         """FastAPI를 같은 프로세스의 스레드로 127.0.0.1에만 띄운다 (외부 비공개)."""
+        from app.config import settings
         from app.main import app as api  # 스냅샷 복원 뒤라 현재 시크릿 값으로 설정을 읽는다
+
+        if not settings.demo_mode:  # 공개 컨테이너가 직원 DB 파일을 만들거나 Host 검사로 막히지 않게
+            raise RuntimeError("공개 데모는 DEMO_MODE=true로 실행해야 합니다.")
 
         self.api_server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=API_PORT, log_level="warning"))
         threading.Thread(target=self.api_server.run, daemon=True).start()

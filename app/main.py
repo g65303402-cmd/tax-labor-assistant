@@ -10,7 +10,7 @@ from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app import agent, observability, quota
+from app import agent, api_erp, observability, quota
 from app.config import settings
 from app.llm import proxy_headers
 from app.tools.registry import run_tool
@@ -23,6 +23,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="세무·노무 AI 비서", version="0.1.0", lifespan=lifespan)
+api_erp.install(app)  # 직원·급여·계약서 API, 422 입력값 숨김, 로컬 Host 검사
 log = logging.getLogger(__name__)
 
 
