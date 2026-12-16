@@ -43,9 +43,12 @@ from ui.erp_helpers import (
     won,
     work_summary,
 )
-from ui.session import api
+from ui.session import api, finish_action, is_busy, release_other_actions, start_action, take_action
 
 SS = st.session_state
+SAVE, RETIRE, DELETE, FORCE, BUSINESS = (
+    "employees-save", "employees-retire", "employees-delete", "employees-force", "employees-business",
+)
 FORM_PREFIX = "ef_"
 FORM_KEYS = (
     "name", "employment_type", "hire_date", "termination_date", "wage_type", "wage_amount", "weekly_hours_manual",
@@ -140,29 +143,35 @@ def delete_dialog() -> None:
         st.markdown(f"**{name}** 직원을 삭제할까요? 삭제는 되돌릴 수 없습니다.")
         st.info("퇴사 처리가 더 안전합니다. 퇴사일을 넣으면 기록은 그대로 남고, 그 뒤 달의 급여 계산에서 빠집니다.",
                 icon=":material/lightbulb:")
+        if state.get("error"):
+            error_box(state.pop("error"), "dlg-delete")
         with st.container(horizontal=True, gap="small", key="dlg-actions-1"):
-            if st.button("퇴사 처리로 바꾸기", icon=":material/logout:", key="dlg-retire-1", on_click=to_retire):
+            if st.button("퇴사 처리로 바꾸기", icon=":material/logout:", key="dlg-retire-1", on_click=to_retire,
+                         disabled=is_busy()):
                 st.rerun()
-            confirm = st.button("삭제 확인", icon=":material/delete:", key="dlg-delete-1")
-        if confirm:
-            res = api("DELETE", f"/employees/{eid}")
-            if res.ok:
-                SS.pop("emp_delete", None)
-                reset_selection()
-                flash("직원을 삭제했습니다.")
-                st.rerun()
-            elif res.status == 404:
-                SS.pop("emp_delete", None)
-                reset_selection()
-                flash("이미 삭제된 직원입니다. 목록을 새로 불러왔습니다.")
-                st.rerun()
-            elif res.status == 409:
-                n_contracts, months = _count_records(eid)
-                SS["emp_delete"] = {**state, "stage": 2, "message": retention_message(res.error),
-                                    "contracts": n_contracts, "months": months}
-                st.rerun(scope="fragment")
-            else:
-                error_box(res, "dlg-delete")
+            st.button("삭제 확인", icon=":material/delete:", key="dlg-delete-1", disabled=is_busy(),
+                      on_click=start_action, args=(DELETE, {"id": eid}))
+        if (payload := take_action(DELETE)) is not None:
+            done = False
+            try:
+                if payload.get("id") == eid:
+                    with st.spinner("삭제하는 중…"):
+                        res = api("DELETE", f"/employees/{eid}")
+                    if res.ok or res.status == 404:
+                        done = True
+                        SS.pop("emp_delete", None)
+                        reset_selection()
+                        flash("직원을 삭제했습니다." if res.ok else "이미 삭제된 직원입니다. 목록을 새로 불러왔습니다.")
+                    elif res.status == 409:
+                        with st.spinner("보존 대상 기록을 확인하는 중…"):
+                            n_contracts, months = _count_records(eid)
+                        SS["emp_delete"] = {**state, "stage": 2, "message": retention_message(res.error),
+                                            "contracts": n_contracts, "months": months}
+                    else:
+                        state["error"] = res
+            finally:
+                finish_action()
+            st.rerun(scope="app" if done else "fragment")
         return
 
     # 2단계: 보존 의무 경고 + 체크박스 → ?force=true
@@ -177,22 +186,33 @@ def delete_dialog() -> None:
     if counts:
         st.markdown("**함께 지워지는 기록**\n\n" + "\n".join(f"- {c}" for c in counts))
     agreed = st.checkbox("보존 의무를 확인했고 기록까지 모두 삭제합니다", key=f"dlg-agree-{eid}")
-    force = st.button("기록까지 삭제", icon=":material/delete_forever:", key="dlg-force", disabled=not agreed,
-                      width="stretch")
+    if state.get("error"):
+        error_box(state.pop("error"), "dlg-force")
+    st.button("기록까지 삭제", icon=":material/delete_forever:", key="dlg-force", disabled=not agreed or is_busy(),
+              width="stretch", on_click=start_action, args=(FORCE, {"id": eid}))
     with st.container(horizontal=True, gap="small", key="dlg-actions-2"):
-        if st.button("퇴사 처리로 바꾸기", icon=":material/logout:", key="dlg-retire-2", on_click=to_retire):
+        if st.button("퇴사 처리로 바꾸기", icon=":material/logout:", key="dlg-retire-2", on_click=to_retire,
+                     disabled=is_busy()):
             st.rerun()
-        if st.button("취소", key="dlg-cancel"):
+        if st.button("취소", key="dlg-cancel", disabled=is_busy()):
             SS.pop("emp_delete", None)
             st.rerun()
-    if force and agreed:
-        res = api("DELETE", f"/employees/{eid}", params={"force": "true"})
-        if res.ok or res.status == 404:
-            SS.pop("emp_delete", None)
-            reset_selection()
-            flash("직원과 기록을 삭제했습니다." if res.ok else "이미 삭제된 직원입니다. 목록을 새로 불러왔습니다.")
-            st.rerun()
-        error_box(res, "dlg-force")
+    if (payload := take_action(FORCE)) is not None:
+        done = False
+        try:
+            if payload.get("id") == eid and agreed:
+                with st.spinner("삭제하는 중…"):
+                    res = api("DELETE", f"/employees/{eid}", params={"force": "true"})
+                if res.ok or res.status == 404:
+                    done = True
+                    SS.pop("emp_delete", None)
+                    reset_selection()
+                    flash("직원과 기록을 삭제했습니다." if res.ok else "이미 삭제된 직원입니다. 목록을 새로 불러왔습니다.")
+                else:
+                    state["error"] = res
+        finally:
+            finish_action()
+        st.rerun(scope="app" if done else "fragment")
 
 
 def open_delete(employee: dict) -> None:
@@ -224,10 +244,11 @@ def render_detail(employee: dict) -> None:
                 st.markdown("**4대보험** · 해당 없음 (사업소득 원천징수 3.3%)")
 
         with st.container(horizontal=True, gap="small", key="emp-detail-actions"):
-            st.button("수정", icon=":material/edit:", key="emp-edit", on_click=start_edit, args=(eid,))
+            busy = is_busy()
+            st.button("수정", icon=":material/edit:", key="emp-edit", on_click=start_edit, args=(eid,), disabled=busy)
             st.button("퇴사일 변경" if employee.get("termination_date") else "퇴사 처리", icon=":material/logout:",
-                      key="emp-retire", on_click=start_retire, args=(eid,))
-            if st.button("삭제", icon=":material/delete:", key="emp-delete"):
+                      key="emp-retire", on_click=start_retire, args=(eid,), disabled=busy)
+            if st.button("삭제", icon=":material/delete:", key="emp-delete", disabled=busy):
                 open_delete(employee)
 
         if SS.get("emp_retire") == eid:
@@ -236,18 +257,27 @@ def render_detail(employee: dict) -> None:
                 default = date.fromisoformat(employee["termination_date"]) if employee.get("termination_date") else today
                 end = st.date_input("퇴사일", value=default, min_value=DATE_MIN, max_value=DATE_MAX,
                                     key=f"retire-date-{eid}", format="YYYY-MM-DD")
+                if err := SS.pop("retire_error", None):
+                    error_box(err, "retire", FIELD_LABELS)
                 c1, c2 = st.columns(2)
-                save = c1.button("퇴사일 저장", icon=":material/check:", key="retire-save", width="stretch")
-                if c2.button("취소", key="retire-cancel", width="stretch"):
+                c1.button("퇴사일 저장", icon=":material/check:", key="retire-save", width="stretch",
+                          disabled=is_busy(), on_click=start_action, args=(RETIRE, {"id": eid}))
+                if c2.button("취소", key="retire-cancel", width="stretch", disabled=is_busy()):
                     SS.pop("emp_retire", None)
                     st.rerun()
-                if save:
-                    res = api("PUT", f"/employees/{eid}", json=retire_body(employee, end))
-                    if res.ok:
-                        SS.pop("emp_retire", None)
-                        flash("퇴사 처리했습니다.")
-                        st.rerun()
-                    error_box(res, "retire", FIELD_LABELS)
+                if (payload := take_action(RETIRE)) is not None:
+                    try:
+                        if payload.get("id") == eid:
+                            with st.spinner("저장하는 중…"):
+                                res = api("PUT", f"/employees/{eid}", json=retire_body(employee, end))
+                            if res.ok:
+                                SS.pop("emp_retire", None)
+                                flash("퇴사 처리했습니다.")
+                            else:
+                                SS["retire_error"] = res
+                    finally:
+                        finish_action()
+                    st.rerun()
 
 
 def render_list(demo: bool) -> None:
@@ -261,7 +291,8 @@ def render_list(demo: bool) -> None:
     with st.container(horizontal=True, vertical_alignment="center", key="emp-toolbar"):
         active = sum(1 for e in employees if not is_retired(e, today))
         st.markdown(f"**직원 {len(employees)}명** <span class='muted'>· 재직 {active}명</span>", unsafe_allow_html=True)
-        st.button("직원 추가", type="primary", icon=":material/person_add:", key="emp-add", on_click=start_add)
+        st.button("직원 추가", type="primary", icon=":material/person_add:", key="emp-add", on_click=start_add,
+                  disabled=is_busy())
 
     if not employees:
         empty_state("employees", ":material/group_add:", "아직 등록된 직원이 없습니다. 첫 직원을 등록해 보세요.",
@@ -384,31 +415,41 @@ def render_form() -> None:
 
     bottom_slot = st.container()  # 폼이 길어 위쪽 오류가 안 보일 수 있으므로 버튼 위에도 짧게 알린다
     with st.container(horizontal=True, gap="small", key="ef-actions"):
-        submit = st.button("변경 내용 저장" if mode == "edit" else "직원 등록", type="primary",
-                           icon=":material/check:", key="ef-submit")
-        st.button("취소", key="ef-cancel", on_click=back_to_list)
+        st.button("변경 내용 저장" if mode == "edit" else "직원 등록", type="primary", icon=":material/check:",
+                  key="ef-submit", disabled=is_busy(), on_click=start_action, args=(SAVE,))
+        st.button("취소", key="ef-cancel", on_click=back_to_list, disabled=is_busy())
 
-    if not submit:
-        return
-    body = form_to_employee(_form_values(), original)
-    if errors := precheck_employee(body):
-        errors_slot.error("**입력값을 확인하세요**\n\n" + "\n".join(f"- {e}" for e in errors), icon=":material/error:")
+    # 지난 저장 시도의 결과 (잠금을 풀려고 새로 그린 뒤에도 폼 위·버튼 위에 남긴다)
+    if result := SS.pop("ef_result", None):
+        kind, value = result
+        with errors_slot:
+            if kind == "precheck":
+                st.error("**입력값을 확인하세요**\n\n" + "\n".join(f"- {e}" for e in value), icon=":material/error:")
+            elif value.status == 400:
+                st.warning(value.error, icon=":material/info:")  # 데모 직원 수 상한 등
+            else:
+                error_box(value, "ef-save", FIELD_LABELS)
         bottom_slot.caption(":material/error: 저장하지 못했습니다. 위쪽 안내를 확인하세요.")
+
+    if take_action(SAVE) is None:
         return
-    with st.spinner("저장하는 중…"):
-        res = api("PUT", f"/employees/{original['id']}", json=body) if mode == "edit" and original \
-            else api("POST", "/employees", json=body)
-    if res.ok:
-        SS["emp_selected"] = res.data.get("id") if isinstance(res.data, dict) else None
-        back_to_list()
-        flash("저장했습니다.")
-        st.rerun()
-    with errors_slot:
-        if res.status == 400:
-            st.warning(res.error, icon=":material/info:")  # 데모 직원 수 상한 등
+    try:
+        body = form_to_employee(_form_values(), original)
+        if errors := precheck_employee(body):
+            SS["ef_result"] = ("precheck", errors)
         else:
-            error_box(res, "ef-save", FIELD_LABELS)
-    bottom_slot.caption(":material/error: 저장하지 못했습니다. 위쪽 안내를 확인하세요.")
+            with st.spinner("저장하는 중…"):
+                res = api("PUT", f"/employees/{original['id']}", json=body) if mode == "edit" and original \
+                    else api("POST", "/employees", json=body)
+            if res.ok:
+                SS["emp_selected"] = res.data.get("id") if isinstance(res.data, dict) else None
+                back_to_list()
+                flash("저장했습니다.")
+            else:
+                SS["ef_result"] = ("api", res)
+    finally:
+        finish_action()
+    st.rerun()
 
 
 # ---------- 사업장 정보 ----------
@@ -439,23 +480,36 @@ def render_business() -> None:
                          format_func=lambda x: "선택 안 함" if x is None else industry_label(x))
         st.selectbox("사업장 규모 (고용보험 고용안정 요율)", list(COMPANY_SIZE_LABELS), key=k + "company_size",
                      format_func=COMPANY_SIZE_LABELS.get)
-    if st.button("사업장 정보 저장" if configured else "사업장 등록", type="primary", icon=":material/check:",
-                 key="bf-submit"):
+    st.button("사업장 정보 저장" if configured else "사업장 등록", type="primary", icon=":material/check:",
+              key="bf-submit", disabled=is_busy(), on_click=start_action, args=(BUSINESS,))
+    if result := SS.pop("bf_result", None):
+        with errors_slot:
+            if result == "noname":
+                st.error("**입력값을 확인하세요**\n\n- 사업장 이름: 이름을 입력하세요.", icon=":material/error:")
+            else:
+                error_box(result, "bf-save", BUSINESS_FIELD_LABELS)
+    if take_action(BUSINESS) is None:
+        return
+    try:
         body = form_to_business({key: SS.get(k + key) for key in BUSINESS_FIELD_LABELS})
         if not body["name"]:
-            errors_slot.error("**입력값을 확인하세요**\n\n- 사업장 이름: 이름을 입력하세요.", icon=":material/error:")
-            return
-        put = api("PUT", "/business", json=body)
-        if put.ok:
-            SS.pop("bf_loaded", None)
-            st.toast("사업장 정보를 저장했습니다.", icon=":material/check_circle:")
-            st.rerun()
-        with errors_slot:
-            error_box(put, "bf-save", BUSINESS_FIELD_LABELS)
+            SS["bf_result"] = "noname"
+        else:
+            with st.spinner("저장하는 중…"):
+                put = api("PUT", "/business", json=body)
+            if put.ok:
+                SS.pop("bf_loaded", None)
+                flash("사업장 정보를 저장했습니다.")
+            else:
+                SS["bf_result"] = put
+    finally:
+        finish_action()
+    st.rerun()
 
 
 # ---------- 페이지 ----------
 demo = page_header("직원 관리", "직원을 등록·수정하고 퇴사 처리합니다. 사업장 정보도 여기서 관리합니다.")
+release_other_actions("employees-")
 if msg := SS.pop("emp_flash", None):
     st.toast(msg, icon=":material/check_circle:")
 if (eid := SS.pop("edit_employee_id", None)) is not None:  # 다른 페이지에서 "직원 정보 수정"으로 온 경우

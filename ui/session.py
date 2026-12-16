@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from typing import Any
 
@@ -80,3 +81,72 @@ def api(method: str, path: str, *, json: Any = None, params: dict | None = None,
         if result.ok or result.new_session:
             st.session_state["demo_session_started"] = True
     return result
+
+
+# ---------- 요청 중 잠금 (더블클릭·연타 방지) ----------
+# 저장·삭제·계산·확정·만들기 버튼은 on_click=start_action으로 '할 일'만 적고, 화면을 그린 뒤 take_action으로 꺼내 실행한다.
+# 버튼은 disabled=is_busy()로 그려지므로 요청이 도는 동안 비활성으로 보인다. 실행이 끝나면 finish_action 후 st.rerun.
+# 비활성이 브라우저에 닿기 전에 들어온 두 번째 클릭은 (1) 잠금 중이면 무시, (2) 같은 동작이 방금(DEBOUNCE_S) 끝났으면 무시한다.
+BUSY_KEY = "busy"
+BUSY_LAST_KEY = "busy_last"
+DEBOUNCE_S = 1.5
+BUSY_STALE_S = 120.0  # 이보다 오래된 잠금은 남은 찌꺼기로 보고 푼다 (프로세스 이상 종료 대비)
+
+
+def is_busy() -> bool:
+    """요청이 진행 중인지 (버튼 disabled 값)."""
+    state = st.session_state.get(BUSY_KEY)
+    if not state:
+        return False
+    if time.monotonic() - state.get("started", 0) > BUSY_STALE_S:
+        st.session_state.pop(BUSY_KEY, None)
+        return False
+    return True
+
+
+def start_action(action: str, payload: dict | None = None) -> None:
+    """버튼 on_click 콜백: 잠금이 없을 때만 할 일을 적는다."""
+    if is_busy():
+        return
+    last = st.session_state.get(BUSY_LAST_KEY)
+    if last and last[0] == action and time.monotonic() - last[1] < DEBOUNCE_S:
+        return
+    st.session_state[BUSY_KEY] = {"action": action, "payload": payload or {}, "started": time.monotonic()}
+
+
+def pending_action(action: str) -> dict | None:
+    """이 동작이 실행을 기다리고 있으면 payload, 아니면 None (꺼내지 않는다)."""
+    state = st.session_state.get(BUSY_KEY)
+    if state and state.get("action") == action and not state.get("running"):
+        return state.get("payload") or {}
+    return None
+
+
+def take_action(action: str) -> dict | None:
+    """기다리는 동작을 '실행 중'으로 바꾸고 payload를 돌려준다. 같은 실행에서 두 번 돌지 않는다."""
+    payload = pending_action(action)
+    if payload is not None:
+        st.session_state[BUSY_KEY]["running"] = True
+    return payload
+
+
+def finish_action() -> None:
+    """잠금을 푼다. try/finally에서 불러 중간에 끊겨도 잠금이 남지 않게 한다."""
+    state = st.session_state.pop(BUSY_KEY, None)
+    if state:
+        st.session_state[BUSY_LAST_KEY] = (state.get("action"), time.monotonic())
+
+
+def cancel_action() -> None:
+    """실행하지 않고 잠금만 푼다 (예: 대화상자가 닫혀 할 일이 사라진 경우)."""
+    st.session_state.pop(BUSY_KEY, None)
+
+
+def release_other_actions(prefix: str) -> None:
+    """다른 페이지의 동작이 실행되지 못하고 남아 있으면 지운다 (예: 클릭 직후 메뉴를 옮긴 경우).
+
+    각 페이지가 맨 앞에서 자기 동작 이름의 접두어(예: 'payroll-')로 부른다. 실행 중인 동작은 건드리지 않는다.
+    """
+    state = st.session_state.get(BUSY_KEY)
+    if state and not state.get("running") and not str(state.get("action", "")).startswith(prefix):
+        st.session_state.pop(BUSY_KEY, None)

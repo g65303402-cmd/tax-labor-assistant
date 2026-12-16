@@ -7,7 +7,9 @@ import os
 import httpx
 import streamlit as st
 
+from ui import session
 from ui.components import render_documents
+from ui.erp_helpers import context_badge, context_note
 from ui.view_helpers import (
     client_from_headers,
     error_text,
@@ -56,6 +58,12 @@ def backend() -> str:
         return "unknown"
 
 
+def employee_context_allowed() -> bool:
+    """서버가 등록 직원 정보 연결을 허용하는지 (/health의 employee_context. 데모·클라우드·연결 실패면 False)."""
+    data = session.health()
+    return bool(data and data.get("employee_context") is True)
+
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
     st.session_state.contract_draft = {}  # 근로계약서 입력값 (서버가 돌려준 걸 다음 질문에 그대로 보낸다)
@@ -70,15 +78,29 @@ def queue_question(question: str) -> None:
 
 
 st.badge("AI 노무 장부", icon=":material/receipt_long:", color="green")
-st.title("사장님 세무·노무 비서")
+st.title("AI 상담")
+st.caption("사장님 세무·노무 비서: 계산·법 조문 근거와 함께 답합니다.")
 
 # 화면 안내는 서버의 실제 백엔드에 맞춘다 (클라우드 모드인데 "외부로 전송되지 않습니다"라고 하면 거짓말이 된다)
 if backend() == "vllm":
-    st.caption(":material/cloud: 공개 데모: 질문이 클라우드 GPU 데모 서버로 전송됩니다. 실제 직원 이름·주민번호 등 개인정보는 넣지 마세요.")
+    st.caption(":material/cloud: 공개 데모: 질문이 클라우드 GPU 데모 서버로 전송됩니다. 실제 직원 이름·주민번호 등 개인정보는 넣지 마세요. 등록된 직원 정보는 AI에 전달하지 않습니다.")
+elif session.is_demo():  # 데모인데 백엔드가 vllm이 아니어도 "외부로 전송되지 않습니다"라고 하면 사실과 다르다
+    st.caption(":material/public: 공개 데모: 질문이 데모 서버로 전송됩니다. 실제 직원 이름·주민번호 등 개인정보는 넣지 마세요.")
 elif backend() == "unknown":  # API 서버가 꺼져 있으면 어느 모드인지 알 수 없다
     st.caption(":material/warning: API 서버에 연결하지 못해 동작 모드를 확인하지 못했습니다. 서버를 켠 뒤 새로고침해 주세요.")
 else:
     st.caption(":material/lock: 로컬 모드: 이 컴퓨터의 LLM으로 동작하며, 입력한 내용은 외부로 전송되지 않습니다.")
+
+# 등록 직원 정보 연결 토글: 서버가 허용할 때(로컬 Ollama·데모 아님)만 보인다. 기본 켬 (명세 결정 3번)
+use_employee_data = False
+context_allowed = employee_context_allowed()
+if context_allowed:
+    st.session_state.setdefault("use_employee_data", True)
+    use_employee_data = st.toggle(
+        "등록 직원 정보 사용", key="use_employee_data",
+        help="질문에 등록 직원 이름이 있으면 그 직원의 월급·가족 수 등을 계산에 씁니다. "
+             "이 컴퓨터 안에서만 쓰고, 사용한 항목은 답변 위에 표시합니다.",
+    )
 
 with st.sidebar:
     # 다른 직원 계약서를 처음부터 쓰거나 대화를 정리할 때. 서버는 상태를 저장하지 않으므로 화면 값만 지우면 된다.
@@ -126,9 +148,18 @@ def render_sources(tool_calls: list[dict] | None) -> None:
                 st.caption(s.text)
 
 
+def render_context(used: dict | None) -> None:
+    """등록 직원 정보를 쓴 답변 위에 사용한 항목 배지(값 없음)와 안내(예: 같은 이름 여러 명)를 작게 보인다."""
+    if badge := context_badge(used):
+        st.badge(badge, icon=":material/badge:", color="gray")
+    if note := context_note(used):
+        st.caption(f":material/info: {note}")
+
+
 def render_assistant(m: dict, msg_index: int) -> None:
     """답변 한 개: 금액 카드 → 답변 본문 → 계약서 → 근거 조문(접힘) → 도구 기록(접힘)."""
     tool_calls = m.get("tool_calls") or []
+    render_context(m.get("employee_context_used"))
     render_result_cards(tool_calls, msg_index)
     st.markdown(m["content"])
     render_documents(m.get("documents", []), msg_index)
@@ -171,9 +202,12 @@ def send(prompt: str) -> None:
             history = [{"role": m["role"], "content": m["content"][:8000]} for m in st.session_state.messages[:-1][-6:]]
             try:
                 client = client_from_headers(st.context.headers)  # 공개 데모: 서버가 방문자(IP)별 하루 한도를 센다
+                body = {"message": prompt, "history": history, "contract_draft": st.session_state.contract_draft}
+                if context_allowed:  # 서버가 허용할 때만 토글 값을 보낸다 (데모·클라우드에서는 보내지 않음 → 서버 기본 false)
+                    body["use_employee_data"] = bool(use_employee_data)
                 r = httpx.post(
                     f"{API_URL}/chat",
-                    json={"message": prompt, "history": history, "contract_draft": st.session_state.contract_draft},
+                    json=body,
                     headers={"X-Demo-Client": client} if client else None,
                     timeout=180,
                 )
@@ -205,6 +239,7 @@ def send(prompt: str) -> None:
         answer = {
             "role": "assistant", "content": res["answer"], "documents": res.get("documents", []),
             "tool_calls": res.get("tool_calls", []), "latency_ms": res.get("latency_ms"),
+            "employee_context_used": res.get("employee_context_used"),  # 다시 그려도 배지가 남게 메시지에 저장
         }
         render_assistant(answer, len(st.session_state.messages))
     st.session_state.messages.append(answer)

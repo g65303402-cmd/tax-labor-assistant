@@ -69,9 +69,11 @@ def test_error_classification():
     r = send(make_client(respond(422, cases[422][0])), "POST", "/employees")
     assert r.fields == [{"field": "name", "message": "x"}]
     r = send(make_client(respond(503, cases[503][0])), "GET", "/x")
-    assert r.soft and r.error.startswith("데모가 붐비고") and r.error.endswith(api_client.BUSY_SUFFIX)
+    assert r.soft and r.error == cases[503][0]["error"]  # 서버 문구에 이미 '잠시 뒤'가 있으면 덧붙이지 않음
     r = send(make_client(respond(429, cases[429][0])), "GET", "/x")
-    assert r.soft and "너무 많이" in r.error
+    assert r.soft and "너무 많이" in r.error and r.error.count("잠시 뒤") == 1
+    r = send(make_client(respond(503, {"error": "요청이 많습니다."})), "GET", "/x")
+    assert r.error.endswith(api_client.BUSY_SUFFIX)
 
 
 def test_non_json_and_html_errors_hide_body():

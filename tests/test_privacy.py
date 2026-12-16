@@ -44,7 +44,7 @@ def test_sensitive_ids_in_text_fields(erp_client):
 
 
 def test_no_llm_or_observability_imports():
-    files = [*sorted((ROOT / "app" / "store").glob("*.py")), ROOT / "app" / "payroll_service.py", ROOT / "app" / "api_erp.py"]
+    files = [*sorted((ROOT / "app" / "store").glob("*.py")), ROOT / "app" / "payroll_service.py", ROOT / "app" / "api_erp.py", ROOT / "app" / "employee_context.py"]
     banned = ("app.agent", "app.llm", "app.observability", "openai", "langfuse")
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"))

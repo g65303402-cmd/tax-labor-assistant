@@ -95,7 +95,8 @@ def classify(response: httpx.Response) -> ApiResult:
         result.fields = [f for f in fields if isinstance(f, dict)] if isinstance(fields, list) else []
     elif status in (429, 503):
         msg = server_error or "요청이 많습니다."
-        result.error = msg if BUSY_SUFFIX in msg else f"{msg} {BUSY_SUFFIX}"
+        # 서버 문구에 이미 '잠시 뒤 다시…'가 있으면 덧붙이지 않는다 (같은 안내가 두 번 나오지 않게)
+        result.error = msg if "잠시 뒤" in msg else f"{msg} {BUSY_SUFFIX}"
     else:
         result.error = server_error or f"요청을 처리하지 못했습니다 (HTTP {status})."
     return result

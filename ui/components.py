@@ -5,19 +5,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from html import escape
 
 import streamlit as st
 
 from app.documents import contract_filename, pdf_unsupported_chars, to_docx, to_pdf
 from ui import session
 from ui.api_client import ApiResult
-from ui.erp_helpers import field_messages
+from ui.erp_helpers import d_day_label, date_label, field_messages, shifted_note, stat_size
 
 DEMO_BANNER = (
     "공개 데모: 샘플(가상) 직원으로 체험합니다. 입력한 내용은 서버 메모리에만 잠시 있다가 사라집니다. "
     "실제 직원 정보는 넣지 마세요. 새로고침하면 데모 데이터가 처음 상태로 돌아갑니다."
 )
-LOCAL_CAPTION = ":material/lock: 이 컴퓨터에만 저장됩니다 (storage/business.db). 외부·AI 클라우드로 보내지 않습니다."
+LOCAL_CAPTION = ":material/lock: 이 컴퓨터에만 저장됩니다. 외부·AI 클라우드로 보내지 않습니다."
 DISCLAIMER = (
     "답변과 계산은 법령과 계산 도구에 근거한 참고용 안내이며 법률 자문이 아닙니다. "
     "중요한 결정은 노무사·세무사와 한 번 더 확인하세요.\n\n"
@@ -54,23 +55,33 @@ def page_header(title: str, description: str) -> bool:
     return bool(demo)
 
 
-def stat_card(key: str, label: str, value: str, caption: str = "", muted: bool = False) -> None:
-    """회색 면 숫자 카드 (라벨 → 큰 굵은 값 → 보조 설명). muted: 값이 아직 없을 때(준비 중·계산 전) 작게."""
-    with st.container(key=f"stat-{'muted-' if muted else ''}{key}"):
+def stat_card(key: str, label: str, value: str, caption: str = "", muted: bool = False, size: str | None = None):
+    """회색 면 숫자 카드 (라벨 → 큰 굵은 값 → 보조 설명). muted: 값이 아직 없을 때(준비 중·계산 전) 작게.
+
+    size: 한 줄의 카드 글자 크기를 맞추려고 길이 단계를 직접 줄 때 (가장 긴 값 기준).
+    돌려준 컨테이너로 카드 안에 링크·목록을 덧붙일 수 있다.
+    긴 값은 키에 길이 단계(long·xlong·xxlong)를 넣어 style.css가 카드 폭에 맞춰 글자를 줄인다 (잘림 방지).
+    """
+    size = "" if muted else (stat_size(value) if size is None else size)
+    prefix = "muted-" if muted else (f"{size}-" if size else "")
+    card = st.container(key=f"stat-{prefix}{key}")
+    with card:
         st.metric(label, value)
         if caption:
             st.caption(caption)
+    return card  # 카드 안에 링크·목록을 더 넣을 때 `with card:`로 쓴다
 
 
 def empty_state(key: str, icon: str, text: str, button: str | None = None,
-                on_click: Callable[[], None] | None = None, primary: bool = True) -> bool:
+                on_click: Callable[..., None] | None = None, primary: bool = True, *,
+                args: tuple = (), disabled: bool = False, button_icon: str = ":material/add:") -> bool:
     """빈 상태 카드: 아이콘 + 한 줄 + 다음 행동 버튼 1개. 버튼이 눌렸으면 True."""
     with st.container(key=f"empty-{key}"):
         st.markdown(icon)  # 큰 회색 아이콘 (style.css)
         st.markdown(text)
         if button:
             return st.button(button, key=f"empty-btn-{key}", type="primary" if primary else "secondary",
-                             on_click=on_click, icon=":material/add:")
+                             on_click=on_click, args=args, icon=button_icon, disabled=disabled)
     return False
 
 
@@ -138,3 +149,24 @@ def render_documents(documents: list[dict], msg_index: int | str) -> None:
             st.caption(
                 f"PDF 글꼴에 없는 글자({' '.join(missing[:5])})는 PDF에서 '?'로 표시됩니다. 워드 파일에는 그대로 들어갑니다."
             )
+
+
+# ---------- 세무 기한 한 줄 (대시보드·세무 일정 공용) ----------
+def tax_event(event: dict, key: str, *, show_basis: bool = True) -> None:
+    """D-day 배지 + 기한 제목 + 날짜·대상(·근거) + 이월 안내. 도구가 만든 문구라도 HTML로 넣기 전에 이스케이프한다."""
+    days = event.get("days")
+    pill = "dday dday-soon" if isinstance(days, int) and days <= 7 else "dday"
+    meta = [date_label(event.get("date")), str(event.get("who") or "")]
+    if show_basis and event.get("legal_basis"):
+        meta.append(str(event["legal_basis"]))
+    lines = [
+        f"<span class='{pill}'>{escape(d_day_label(days))}</span>",
+        "<span class='ev-body'>",
+        f"<span class='ev-title'>{escape(str(event.get('title') or ''))}</span>",
+        f"<span class='ev-meta'>{escape(' · '.join(m for m in meta if m))}</span>",
+    ]
+    if note := shifted_note(event):
+        lines.append(f"<span class='ev-shift'>{escape(note)}</span>")
+    lines.append("</span>")
+    with st.container(key=f"tax-ev-{key}"):
+        st.markdown("".join(lines), unsafe_allow_html=True)

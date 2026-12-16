@@ -3,11 +3,14 @@
 - 422 `fields` → 화면 문구 (라벨 사전)
 - 직원·사업장 폼 값 ↔ API 본문 변환 (PUT은 전체 교체라 화면에 안 보이는 필드도 그대로 왕복)
 - 직원 목록 표 행, 라벨 사전, KST 오늘 날짜
+- 급여대장 표·합계·CSV(수식 주입 방어), 확정 확인 월 검증, 계약서 이력 표
 
 직원 데이터는 HTTP API로만 다루므로 app.store 같은 저장소 모듈은 불러오지 않는다.
 """
 from __future__ import annotations
 
+import csv
+import io
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))  # 컨테이너 시간대가 UTC여도 날짜가 어긋나지 않게 고정 오프셋을 쓴다
@@ -359,3 +362,399 @@ def finalized_months(payrolls: list[dict], employee_id: int) -> list[str]:
         if any(r.get("employee_id") == employee_id and r.get("status") == "finalized" for r in p.get("rows") or []):
             months.append(p.get("year_month", ""))
     return months
+
+
+# ---------- 급여대장 ----------
+PAYROLL_STATUS_LABELS: dict[str, str] = {"none": "계산 전", "draft": "미확정", "finalized": "확정"}
+# 서버 문구 (app.payroll_service와 같아야 한다. 테스트로 고정). 409 두 종류를 구분하는 데 쓴다
+STALE_MESSAGE = "계산 뒤에 직원 정보가 바뀌었습니다. 다시 계산하세요."
+ALREADY_FINALIZED_HINT = "이미 확정"
+INSURANCE_LABELS: dict[str, str] = {
+    "pension": "국민연금", "health": "건강보험", "long_term_care": "장기요양", "employment": "고용보험",
+}
+CSV_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
+PAYROLL_CSV_COLUMNS: tuple[str, ...] = (
+    "연월", "이름", "고용 형태", "지급액", "비과세", "국민연금", "건강보험", "장기요양", "고용보험", "소득세", "지방소득세",
+    "공제합계", "실수령액", "사업주 4대보험", "상태", "기준연도", "간이세액표 적용일",
+)
+
+
+def is_payroll_month(year_month: object) -> bool:
+    """급여 계산 범위(2026-03~2026-12)의 'YYYY-MM'인지."""
+    return isinstance(year_month, str) and year_month in PAYROLL_MONTHS
+
+
+def default_payroll_month(today: date | None = None) -> str:
+    """이번 달을 계산 범위에 맞춘 값. 3월 전이면 2026-03, 2027년 이후면 2026-12."""
+    ym = (today or kst_today()).strftime("%Y-%m")
+    return min(max(ym, PAYROLL_MONTHS[0]), PAYROLL_MONTHS[-1])
+
+
+def month_label(year_month: str) -> str:
+    """'2026-03' → '2026년 3월'. 형식이 다르면 그대로."""
+    try:
+        year, month = year_month.split("-")
+        return f"{int(year)}년 {int(month)}월"
+    except (AttributeError, ValueError):
+        return str(year_month)
+
+
+def confirm_month_ok(typed: object, year_month: str) -> bool:
+    """확정 대화상자: 사용자가 입력한 달이 확정할 달과 정확히 같은지 (공백·다른 표기 허용 안 함)."""
+    return isinstance(typed, str) and is_payroll_month(year_month) and typed == year_month
+
+
+def finalize_conflict_kind(message: str) -> str:
+    """확정 409 문구 → 'stale'(계산 뒤 직원 정보 바뀜) / 'finalized'(이미 확정) / 'other'."""
+    if message == STALE_MESSAGE or "바뀌었습니다" in message:
+        return "stale"
+    if ALREADY_FINALIZED_HINT in message:
+        return "finalized"
+    return "other"
+
+
+def _amount(row: dict, key: str) -> int:
+    value = row.get(key)
+    return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
+
+
+def payroll_totals(payroll: dict | None) -> dict[str, int] | None:
+    """화면 숫자 카드: 실수령·공제·사업주 4대보험·인건비 합계. 서버 totals를 그대로 쓰고 공제 합계만 행 합으로 낸다.
+
+    인건비(labor_cost) = 지급액 합계 + 사업주 4대보험 합계 (서버 값). 행이 없으면 None.
+    """
+    totals = (payroll or {}).get("totals")
+    rows = (payroll or {}).get("rows") or []
+    if not totals or not rows:
+        return None
+    return {
+        "net_pay": _amount(totals, "net_pay"),
+        "deduction": sum(_amount(r, "total_deduction") for r in rows),
+        "employer_insurance": _amount(totals, "employer_insurance"),
+        "labor_cost": _amount(totals, "labor_cost"),
+        "gross_pay": _amount(totals, "gross_pay"),
+        "count": len(rows),
+    }
+
+
+def payroll_table_rows(rows: list[dict]) -> list[dict]:
+    """급여 표 행 (금액은 '1,234원' 문자열 — 천 단위 쉼표·원 단위를 항상 붙인다). 핵심 4열이 앞에 온다."""
+    out = []
+    for r in rows:
+        freelancer = r.get("employment_type") == "freelancer"
+        out.append({
+            "이름": r.get("employee_name") or f"(삭제된 직원 #{r.get('employee_id')})",
+            "지급액": won(r.get("gross_pay")),
+            "공제 합계": won(r.get("total_deduction")),
+            "실수령액": won(r.get("net_pay")),
+            "4대보험": "해당 없음" if freelancer else won(r.get("insurance_employee")),
+            "소득세": won(r.get("income_tax")),
+            "지방소득세": won(r.get("local_income_tax")),
+            "사업주 4대보험": "해당 없음" if freelancer else won(r.get("employer_insurance")),
+            "유형": EMPLOYMENT_TYPE_LABELS.get(r.get("employment_type") or "", "-"),
+        })
+    return out
+
+
+def payroll_detail_lines(row: dict) -> list[str]:
+    """직원별 계산 근거(expander) 줄: 4대보험 항목·소득세·지방소득세·사업주 부담."""
+    if row.get("employment_type") == "freelancer":
+        return [
+            "4대보험 해당 없음, 원천징수 3.3%",
+            f"소득세(3%) {won(row.get('income_tax'))} · 지방소득세(0.3%) {won(row.get('local_income_tax'))}",
+        ]
+    detail = row.get("insurance_detail") or {}
+    parts = [f"{label} {won(detail.get(key, 0))}" for key, label in INSURANCE_LABELS.items()]
+    lines = [
+        f"근로자 4대보험 {won(row.get('insurance_employee'))} ({' · '.join(parts)})",
+        f"소득세 {won(row.get('income_tax'))} · 지방소득세 {won(row.get('local_income_tax'))}",
+        f"사업주 4대보험 부담 {won(row.get('employer_insurance'))}",
+    ]
+    if _amount(row, "nontaxable"):
+        lines.insert(0, f"비과세 {won(row.get('nontaxable'))} 포함")
+    return lines
+
+
+def skipped_rows(skipped: list[dict] | None, employees: list[dict]) -> list[dict]:
+    """서버 skipped(employee_id·사유) → 이름을 붙인 목록. 서버가 이름을 넣지 않으므로 직원 목록에서 찾는다."""
+    names = {e.get("id"): e.get("name") for e in employees}
+    return [
+        {"employee_id": s.get("employee_id"), "name": names.get(s.get("employee_id")) or "(삭제된 직원)",
+         "reason": str(s.get("reason") or "")}
+        for s in skipped or [] if isinstance(s, dict)
+    ]
+
+
+def csv_safe(value: object) -> object:
+    """CSV 수식 주입 방어: 문자열이 = + - @ 탭 CR로 시작하면 앞에 '를 붙인다. 숫자는 그대로."""
+    if isinstance(value, str) and value.startswith(CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def payroll_csv(payroll: dict) -> bytes:
+    """급여대장 CSV (UTF-8 BOM, 엑셀 한글 호환). 금액은 쉼표 없는 정수, 행 수 = 표시된 직원 수."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(PAYROLL_CSV_COLUMNS)
+    ym = str(payroll.get("year_month") or "")
+    for r in payroll.get("rows") or []:
+        detail = r.get("insurance_detail") or {}
+        writer.writerow([csv_safe(v) for v in (
+            ym,
+            r.get("employee_name") or f"(삭제된 직원 #{r.get('employee_id')})",
+            EMPLOYMENT_TYPE_LABELS.get(r.get("employment_type") or "", "-"),
+            _amount(r, "gross_pay"), _amount(r, "nontaxable"),
+            *(_amount(detail, key) for key in INSURANCE_LABELS),
+            _amount(r, "income_tax"), _amount(r, "local_income_tax"), _amount(r, "total_deduction"),
+            _amount(r, "net_pay"), _amount(r, "employer_insurance"),
+            PAYROLL_STATUS_LABELS.get(str(r.get("status")), str(r.get("status") or "")),
+            r.get("tax_year") or "", r.get("table_effective_from") or "",
+        )])
+    return ("﻿" + buffer.getvalue()).encode("utf-8")
+
+
+def payroll_filename(year_month: str, status: str) -> str:
+    """확정이면 '급여대장_2026-03.csv', 아니면 '급여대장_2026-03_미확정.csv'."""
+    return f"급여대장_{year_month}.csv" if status == "finalized" else f"급여대장_{year_month}_미확정.csv"
+
+
+# ---------- 계약서함 ----------
+FREELANCER_CONTRACT_NOTICE = "프리랜서는 근로계약서 대상이 아닙니다 (근로자성 위험은 AI 상담에서 확인하세요)."
+CONTRACT_RETENTION_NOTE = "근로계약서는 3년간 보존해야 합니다 (근로기준법 제42조·시행령 제22조). 삭제하면 되돌릴 수 없습니다."
+# 계약서 도구 missing_fields 중 사업장 정보에서 채우는 항목 (app.tools.contract.REQUIRED 라벨)
+BUSINESS_MISSING_FIELDS: tuple[str, ...] = ("사업장(사업주) 이름", "상시 근로자 수(이번에 뽑는 직원 포함, 사장님 제외)")
+
+
+def contract_candidates(employees: list[dict], today: date | None = None) -> list[dict]:
+    """계약서 직원 선택지 순서: 재직 중 근로자·알바 → 퇴사자 → 프리랜서(선택은 되지만 만들 수 없음)."""
+    def rank(e: dict) -> tuple[int, int]:
+        if e.get("employment_type") == "freelancer":
+            return (2, e.get("id", 0))
+        return (1 if is_retired(e, today) else 0, e.get("id", 0))
+    return sorted(employees, key=rank)
+
+
+def candidate_label(employee: dict, today: date | None = None) -> str:
+    """'김하늘 · 직원 · 재직'."""
+    kind = EMPLOYMENT_TYPE_LABELS.get(employee.get("employment_type", ""), "-")
+    return f"{employee.get('name', '')} · {kind} · {status_label(employee, today)}"
+
+
+def created_label(created_at: object) -> str:
+    """'2026-12-16T14:03:22+09:00' → '2026-12-16 14:03'. 형식이 다르면 그대로."""
+    text = str(created_at or "")
+    try:
+        return datetime.fromisoformat(text).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return text or "-"
+
+
+def contract_rows(contracts: list[dict]) -> list[dict]:
+    """계약서 이력 표 행. 최신순(id 큰 것 먼저)."""
+    ordered = sorted((c for c in contracts if isinstance(c, dict)), key=lambda c: c.get("id", 0), reverse=True)
+    return [
+        {
+            "id": c.get("id"),
+            "작성 시각": created_label(c.get("created_at")),
+            "직원": c.get("employee_name") or "(삭제된 직원)",
+            "계약 형태": CONTRACT_TYPE_LABELS.get(c.get("contract_type") or "", "-"),
+        }
+        for c in ordered
+    ]
+
+
+def missing_needs_business(missing_fields: list[str] | None) -> bool:
+    """부족한 항목 중 사업장 정보에서 채울 것이 있는지 (사업주 이름·상시 근로자 수)."""
+    return any(m in BUSINESS_MISSING_FIELDS for m in missing_fields or [])
+
+
+def infer_skipped(employees: list[dict], rows: list[dict], year_month: str) -> list[dict]:
+    """GET /payroll 응답에는 skipped가 없으므로, 새로고침 뒤에도 '계산하지 않은 직원'을 보이려고 사유를 다시 찾는다.
+
+    입사일·퇴사일로 알 수 있는 사유만 쓰고, 그 밖(계산 뒤 등록 등)은 '다시 계산하면 반영'으로 안내한다.
+    """
+    first, last = f"{year_month}-01", f"{year_month}-31"  # 문자열 비교라 31일이 없는 달도 맞다
+    done = {r.get("employee_id") for r in rows}
+    out = []
+    for e in employees:
+        if e.get("id") in done:
+            continue
+        if (e.get("hire_date") or "") > last:
+            reason = "입사 전"
+        elif e.get("termination_date") and e["termination_date"] < first:
+            reason = "퇴사 후"
+        else:
+            reason = "계산에 들어가지 않음 (다시 계산하면 반영)"
+        out.append({"employee_id": e.get("id"), "name": e.get("name") or "", "reason": reason})
+    return out
+
+
+# ---------- 세무 일정·대시보드 (3-3) ----------
+TAX_CALENDAR_RANGES: tuple[int, ...] = (1, 3, 6, 12)  # 세무 일정 조회 범위(개월)
+HOLIDAY_GAP_HINT = "공휴일 목록"  # 도구 notes 중 '공휴일 목록 범위 밖' 안내를 알아보는 말 (app.tools.tax_calendar.HOLIDAY_GAP_NOTE)
+
+
+def d_day(target: object, today: date | None = None) -> int | None:
+    """기한까지 남은 날 수 (KST 오늘 기준). 0이면 오늘, 음수면 지난 날. 날짜가 아니면 None."""
+    try:
+        day = target if isinstance(target, date) else date.fromisoformat(str(target))
+    except ValueError:
+        return None
+    return (day - (today or kst_today())).days
+
+
+def d_day_label(days: int | None) -> str:
+    """0 → '오늘', 3 → 'D-3', -2 → '2일 지남'. 알 수 없으면 '-'."""
+    if days is None:
+        return "-"
+    if days == 0:
+        return "오늘"
+    return f"D-{days}" if days > 0 else f"{-days}일 지남"
+
+
+def date_label(value: object) -> str:
+    """'2026-12-10' → '12월 10일 (목)'. 형식이 다르면 그대로."""
+    try:
+        day = date.fromisoformat(str(value))
+    except ValueError:
+        return str(value or "-")
+    return f"{day.month}월 {day.day}일 ({DAYS[day.weekday()]})"
+
+
+def _active(employees: list[dict] | None, today: date | None) -> list[dict]:
+    return [e for e in employees or [] if isinstance(e, dict) and not is_retired(e, today)]
+
+
+def tax_calendar_args(business: dict | None, employees: list[dict] | None, months_ahead: int = 3,
+                      today: date | None = None, **overrides: object) -> dict:
+    """POST /tools/tax_calendar 인자. 사업장 과세 유형·재직 직원 유형으로 채우고, 화면에서 고친 값(overrides)이 우선한다.
+
+    - taxpayer_type: 사업장 정보의 general/simplified. 모르면 넣지 않는다 (도구가 일반·간이를 모두 보여 준다).
+    - has_employees: 재직 중인 근로자·알바가 있는지. has_freelancers: 재직 중인 프리랜서가 있는지.
+    - overrides 값이 None이면 무시한다. taxpayer_type="unknown"은 '모름'(인자 생략)으로 본다.
+    """
+    active = _active(employees, today)
+    tax_type = (business or {}).get("tax_type") if (business or {}).get("configured", True) else None
+    args: dict = {
+        "months_ahead": months_ahead,
+        "has_employees": any(e.get("employment_type") != "freelancer" for e in active),
+        "has_freelancers": any(e.get("employment_type") == "freelancer" for e in active),
+    }
+    if tax_type in TAX_TYPE_LABELS:
+        args["taxpayer_type"] = tax_type
+    for key, value in overrides.items():
+        if value is None:
+            continue
+        if key == "taxpayer_type":
+            args.pop("taxpayer_type", None)
+            if value in TAX_TYPE_LABELS:
+                args["taxpayer_type"] = value
+        else:
+            args[key] = value
+    return args
+
+
+def upcoming_events(events: list[dict] | None, today: date | None = None, limit: int | None = None) -> list[dict]:
+    """오늘(KST) 이후 기한만 날짜순으로. 각 항목에 days(D-day 숫자)를 붙인다."""
+    today = today or kst_today()
+    out = []
+    for e in events or []:
+        if not isinstance(e, dict):
+            continue
+        days = d_day(e.get("date"), today)
+        if days is not None and days >= 0:
+            out.append({**e, "days": days})
+    out.sort(key=lambda e: (e["date"], e.get("title", "")))
+    return out[:limit] if limit else out
+
+
+def group_events_by_month(events: list[dict]) -> list[tuple[str, list[dict]]]:
+    """[('2026년 12월', [...]), ('2027년 1월', [...])] — 날짜순 목록을 달별로 묶는다 (순서 유지)."""
+    groups: list[tuple[str, list[dict]]] = []
+    for e in events:
+        label = month_label(str(e.get("date", ""))[:7])
+        if groups and groups[-1][0] == label:
+            groups[-1][1].append(e)
+        else:
+            groups.append((label, [e]))
+    return groups
+
+
+def shifted_note(event: dict) -> str | None:
+    """기한이 토·일·공휴일이라 미뤄졌으면 '원래 기한 1월 10일 (토) → 주말·공휴일이라 다음 영업일로 이월'."""
+    if not event.get("shifted"):
+        return None
+    return f"원래 기한 {date_label(event.get('original_date'))} → 주말·공휴일이라 다음 영업일로 이월"
+
+
+def split_notes(notes: list[str] | None) -> tuple[list[str], list[str]]:
+    """도구 안내를 (공휴일 목록 범위 밖 안내, 나머지)로 나눈다. 범위 밖 안내는 목록 위에 먼저 보인다."""
+    gap, other = [], []
+    for n in notes or []:
+        text = str(n)
+        (gap if HOLIDAY_GAP_HINT in text and "범위 밖" in text else other).append(text)
+    return gap, other
+
+
+def employees_without_contract(employees: list[dict] | None, contracts: list[dict] | None,
+                               today: date | None = None) -> list[dict]:
+    """계약서 미작성: 재직 중인 근로자·알바 중 저장된 계약서가 한 건도 없는 직원 (프리랜서·퇴사자 제외)."""
+    written = {c.get("employee_id") for c in contracts or [] if isinstance(c, dict)}
+    return [e for e in _active(employees, today)
+            if e.get("employment_type") != "freelancer" and e.get("id") not in written]
+
+
+def payroll_months_until(today: date | None = None) -> list[str]:
+    """대시보드에서 확인할 급여 달: 2026-03부터 이번 달까지 (2027년 이후면 2026-12까지)."""
+    last = default_payroll_month(today)
+    return [ym for ym in PAYROLL_MONTHS if ym <= last]
+
+
+def unfinalized_months(payrolls: list[dict] | None) -> list[str]:
+    """계산했지만 아직 확정하지 않은(draft) 달 목록 (오래된 달부터)."""
+    return sorted(p["year_month"] for p in payrolls or []
+                  if isinstance(p, dict) and p.get("status") == "draft" and is_payroll_month(p.get("year_month")))
+
+
+# ---------- AI 상담: 등록 정보 사용 배지 ----------
+# app.employee_context가 채우는 도구 인자 이름 → 화면 라벨 (테스트로 사전 범위를 고정)
+EMPLOYEE_ARG_LABELS: dict[str, str] = {
+    "monthly_wage": "월급", "nontaxable": "비과세액", "dependents": "가족 수", "children": "자녀 수",
+    "company_size": "사업장 규모", "weekly_hours": "주 근로시간", "hourly_wage": "시급", "employees": "근로자 수",
+    "service_months": "근속 기간", "start_date": "입사일", "last_work_date": "마지막 근무일", "payment": "지급액",
+}
+
+
+def context_badge(used: object) -> str | None:
+    """/chat 응답 employee_context_used → '등록 정보 사용: 월급·가족 수·자녀 수'. 쓴 필드가 없으면 None.
+
+    모르는 인자 이름은 화면에 노출하지 않는다 (내부 이름 대신 라벨만).
+    """
+    if not isinstance(used, dict):
+        return None
+    labels: list[str] = []
+    for name in used.get("fields") or []:
+        label = EMPLOYEE_ARG_LABELS.get(str(name))
+        if label and label not in labels:
+            labels.append(label)
+    return f"등록 정보 사용: {'·'.join(labels)}" if labels else None
+
+
+def context_note(used: object) -> str | None:
+    """/chat 응답 employee_context_used의 note (예: 같은 이름이 여러 명). 없으면 None."""
+    note = used.get("note") if isinstance(used, dict) else None
+    return note if isinstance(note, str) and note.strip() else None
+
+
+def stat_size(value: str) -> str:
+    """숫자 카드 값 길이 단계 (style.css가 카드 폭에 맞춰 글자를 줄인다). '' / 'long' / 'xlong' / 'xxlong'.
+
+    '4,583,800원'(10자)처럼 긴 금액이 4칸 카드에서 '4,583,80…'로 잘리지 않게 한다.
+    """
+    n = len(value)
+    if n <= 8:
+        return ""
+    if n <= 10:
+        return "long"
+    return "xlong" if n <= 12 else "xxlong"
