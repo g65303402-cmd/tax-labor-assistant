@@ -74,3 +74,76 @@
   .st-key-quick-chips button { min-height: 2.25rem; padding: 0.25rem 0.75rem; font-size: 0.9rem; }
   [data-testid="stMetricValue"] { font-size: 1.875rem; }
 }
+
+/* =====================================================================
+ * ERP 페이지 (3단계): 숫자 카드·빈 상태·데모 배너·직원 상세
+ * ===================================================================== */
+
+/* 넓은 화면에서 본문이 과하게 퍼지지 않게 (ERP 페이지는 wide, 채팅은 centered) */
+[data-testid="stMainBlockContainer"] { max-width: 1120px; }
+
+/* ---------- 숫자 카드 (st-key-stat-*) ---------- */
+[class*="st-key-stat-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+  height: 100%;
+}
+[class*="st-key-stat-"] [data-testid="stMetricLabel"] p { font-size: 0.95rem; font-weight: 600; color: #4E5968; }
+[class*="st-key-stat-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+/* 아직 값이 없는 카드(준비 중·계산 전)는 숫자처럼 크게 쓰지 않는다 */
+[class*="st-key-stat-muted-"] [data-testid="stMetricValue"] { font-size: 1.25rem; font-weight: 700; color: #4E5968; }
+
+/* ---------- 안내 카드 (사업장 미등록 등) ---------- */
+[class*="st-key-notice-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+}
+[class*="st-key-notice-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+
+/* ---------- 빈 상태 카드 (st-key-empty-*) ---------- */
+[class*="st-key-empty-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 2rem 1.5rem;
+  align-items: center;
+  text-align: center;
+}
+[class*="st-key-empty-"] [data-testid="stIconMaterial"] { font-size: 2.25rem; color: #8B95A1; }
+.st-key-error-connect { margin-top: 0.5rem; }
+
+/* ---------- 데모 배너: 연한 회색 면, 작은 글씨 (노랑·파랑 쓰지 않음) ---------- */
+.st-key-demo-banner {
+  background: #F7F8FA;
+  border: 1px solid #E5E8EB;
+  border-radius: 0.875rem;
+  padding: 0.6rem 0.9rem;
+}
+.st-key-demo-banner p { font-size: 0.9rem; color: #333D4B; margin: 0; }
+
+/* ---------- 직원 관리 ---------- */
+.muted { color: #4E5968; font-weight: 400; }
+.st-key-emp-toolbar { justify-content: space-between; margin-bottom: 0.75rem; }
+.st-key-emp-detail {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+}
+.emp-name { font-size: 1.25rem; font-weight: 700; color: #191F28; }
+.st-key-emp-detail button, .st-key-emp-retire-box { background: #FFFFFF; }
+.st-key-ef-actions, .st-key-dlg-actions-1, .st-key-dlg-actions-2 { flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  [class*="st-key-stat-"] [data-testid="stMetricValue"] { font-size: 1.875rem; }
+  [class*="st-key-stat-muted-"] [data-testid="stMetricValue"] { font-size: 1.125rem; }
+  /* 손가락으로 누르기 쉬운 높이 (44px 이상) */
+  [data-testid="stMain"] button, [data-testid="stMain"] input:not([type="checkbox"]):not([type="radio"]) { min-height: 2.75rem; }
+}
+
+/* 한글이 낱말 중간에서 줄바뀜되지 않게 (390px에서 '클\n라우드' 방지) */
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
+[data-testid="stCaptionContainer"] p, [data-testid="stAlertContentError"] p, [data-testid="stWidgetLabel"] p {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}

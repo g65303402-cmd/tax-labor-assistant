@@ -6,7 +6,7 @@ import pytest
 
 from app.config import settings
 from app.store import reset_stores
-from app.store.memory_store import DemoSessions, MemoryStore
+from app.store.memory_store import DemoBusyError, DemoRateError, DemoSessions, MemoryStore
 from app.store.seed import seed_store
 from tests.conftest import employee_body
 
@@ -73,23 +73,24 @@ def test_demo_employee_limit(demo):
 def test_session_cap_evicts_least_recent():
     now = [0.0]
     sessions = DemoSessions(max_sessions=3, ttl_s=3600, max_employees=10, seed=seed_store, clock=lambda: now[0])
-    s1 = sessions.get("s1")
+    s1, _ = sessions.get("s1")
     sessions.get("s2")
     sessions.get("s3")
     sessions.get("s1")  # s1을 최근으로
     sessions.get("s4")  # 가장 오래 안 쓴 s2가 폐기
     assert len(sessions) == 3
-    assert sessions.get("s1") is s1
+    assert sessions.get("s1")[0] is s1
     assert len(sessions) == 3
 
 
 def test_session_ttl_restarts_with_fresh_seed():
     now = [0.0]
     sessions = DemoSessions(max_sessions=3, ttl_s=60, max_employees=10, seed=seed_store, clock=lambda: now[0])
-    s = sessions.get("s1")
+    s, _ = sessions.get("s1")
     s.delete_employee(1)
     now[0] = 61
-    fresh = sessions.get("s1")
+    fresh, created = sessions.get("s1")
+    assert created
     assert fresh is not s and len(fresh.list_employees()) == 4
 
 
@@ -131,3 +132,64 @@ def test_demo_never_touches_sqlite(demo, monkeypatch, tmp_path):
 
 def test_session_id_with_trailing_newline_rejected(demo):
     assert demo.get("/employees", headers={"X-Demo-Session": "a" * 16 + "\n"}).status_code == 400
+
+
+def test_recent_sessions_are_not_evicted():
+    now = [0.0]
+    sessions = DemoSessions(max_sessions=2, ttl_s=3600, max_employees=10, seed=seed_store, clock=lambda: now[0], min_idle_s=600)
+    sessions.get("s1")
+    sessions.get("s2")
+    now[0] = 599
+    with pytest.raises(DemoBusyError):
+        sessions.get("s3")
+    assert sessions.get("s1")[1] is False and len(sessions) == 2  # 기존 방문자는 그대로
+    now[0] = 1200  # s2는 1200초 동안 안 씀 → 밀어낼 수 있음
+    _store, created = sessions.get("s3")
+    assert created and len(sessions) == 2
+
+
+def test_new_sessions_per_client_limited():
+    now = [0.0]
+    sessions = DemoSessions(max_sessions=50, ttl_s=3600, max_employees=10, clock=lambda: now[0], new_per_client_hour=2)
+    sessions.get("a1", "1.2.3.4")
+    sessions.get("a2", "1.2.3.4")
+    with pytest.raises(DemoRateError):
+        sessions.get("a3", "1.2.3.4")
+    assert sessions.get("a1", "1.2.3.4")[1] is False  # 이미 있는 세션은 제한 없음
+    sessions.get("b1", "5.6.7.8")  # 다른 방문자는 별도
+    sessions.get("c1")
+    sessions.get("c2")
+    with pytest.raises(DemoRateError):
+        sessions.get("c3")  # 방문자 정보가 없으면 공용 칸 하나로 센다
+    now[0] = 3601
+    assert sessions.get("a3", "1.2.3.4")[1] is True
+
+
+def test_api_busy_and_rate_codes(demo, monkeypatch):
+    monkeypatch.setattr(settings, "demo_new_sessions_per_ip_hour", 1)
+    reset_stores()
+    h = {"X-Demo-Session": A, "X-Demo-Client": "9.9.9.9"}
+    r = demo.get("/employees", headers=h)
+    assert r.status_code == 200 and r.headers.get("X-Demo-Session-New") == "1"
+    r = demo.get("/employees", headers=h)
+    assert r.status_code == 200 and "X-Demo-Session-New" not in r.headers
+    r = demo.get("/employees", headers={"X-Demo-Session": B, "X-Demo-Client": "9.9.9.9"})
+    assert r.status_code == 429 and "너무 많이" in r.json()["error"]
+    monkeypatch.setattr(settings, "demo_new_sessions_per_ip_hour", 100)
+    monkeypatch.setattr(settings, "demo_max_sessions", 1)
+    reset_stores()
+    demo.get("/employees", headers={"X-Demo-Session": A})
+    r = demo.get("/employees", headers={"X-Demo-Session": B})
+    assert r.status_code == 503 and "붐비고" in r.json()["error"]
+
+
+def test_health_flags(erp_client, monkeypatch):
+    body = erp_client.get("/health", params={"deep": False}).json()
+    assert body["demo_mode"] is False and body["employee_context"] is (settings.llm_backend != "vllm")
+    assert body["demo_session_ttl_s"] == settings.demo_session_ttl_s
+    monkeypatch.setattr(settings, "demo_mode", True)
+    body = erp_client.get("/health", params={"deep": False}).json()
+    assert body["demo_mode"] is True and body["employee_context"] is False
+    monkeypatch.setattr(settings, "demo_mode", False)
+    monkeypatch.setattr(settings, "llm_backend", "vllm")
+    assert erp_client.get("/health", params={"deep": False}).json()["employee_context"] is False

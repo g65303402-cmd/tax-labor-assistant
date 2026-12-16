@@ -82,8 +82,14 @@ def health(deep: bool = True):
     deep=false면 LLM 서버에 묻지 않고 설정만 돌려준다. 공개 데모에서 페이지를 열기만 해도
     클라우드 GPU가 깨어나 과금되는 것을 막는다.
     """
+    flags = {
+        "demo_mode": settings.demo_mode,
+        "demo_session_ttl_s": settings.demo_session_ttl_s,
+        # AI 상담에 직원 정보를 쓸 수 있는 서버인지: 공개 데모·클라우드(vllm)에서는 절대 쓰지 않는다
+        "employee_context": not settings.demo_mode and settings.llm_backend != "vllm",
+    }
     if not deep:
-        return {"status": "ok", "llm_backend": settings.llm_backend, "llm_model": settings.llm_model}
+        return {"status": "ok", "llm_backend": settings.llm_backend, "llm_model": settings.llm_model, **flags}
     try:
         if settings.llm_backend == "vllm":
             r = httpx.get(
@@ -101,9 +107,10 @@ def health(deep: bool = True):
             "llm_model": settings.llm_model,
             "model_loaded": settings.llm_model in models,
             "observability": observability.enabled(),
+            **flags,
         }
     except (httpx.HTTPError, ValueError):
-        return {"status": "llm_unreachable", "llm_backend": settings.llm_backend, "llm_base_url": settings.llm_base_url}
+        return {"status": "llm_unreachable", "llm_backend": settings.llm_backend, "llm_base_url": settings.llm_base_url, **flags}
 
 
 @app.post("/chat")

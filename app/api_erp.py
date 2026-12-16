@@ -17,7 +17,8 @@ from fastapi.responses import JSONResponse, Response
 
 from app.config import settings
 from app.payroll_service import BusinessRuleError, calculate_month, finalize_month, read_month
-from app.store import BusinessStore, ConflictError, LimitError, NotFoundError, get_store, now_kst
+from app.store import BusinessStore, ConflictError, LimitError, NotFoundError, get_store, get_store_info, now_kst
+from app.store.memory_store import DemoBusyError, DemoRateError
 from app.store.models import BusinessIn, EmployeeIn, FinalizeIn
 from app.tools.contract import generate_employment_contract
 
@@ -28,18 +29,52 @@ _SESSION = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 SESSION_MESSAGE = "세션 정보가 없습니다. 페이지를 새로고침해 주세요."
 FREELANCER_CONTRACT_MESSAGE = "프리랜서는 근로계약서 대상이 아닙니다."
 _VALUE_ERROR_PREFIX = "Value error, "
+# pydantic 기본 오류(영어) → 화면에 보일 한글 문구. ctx 값(한도 등)만 넣고 입력값은 넣지 않는다
+_KOREAN_MESSAGES = {
+    "greater_than_equal": "{ge} 이상이어야 합니다.",
+    "less_than_equal": "{le} 이하여야 합니다.",
+    "greater_than": "{gt}보다 커야 합니다.",
+    "less_than": "{lt}보다 작아야 합니다.",
+    "string_too_long": "{max_length}자 이하로 입력하세요.",
+    "string_too_short": "{min_length}자 이상 입력하세요.",
+    "too_long": "최대 {max_length}개까지 고를 수 있습니다.",
+    "int_type": "정수(원 단위 숫자)로 입력하세요.",
+    "int_parsing": "정수(원 단위 숫자)로 입력하세요.",
+    "int_from_float": "소수 없이 정수로 입력하세요.",
+    "float_type": "숫자로 입력하세요.",
+    "float_parsing": "숫자로 입력하세요.",
+    "bool_type": "예/아니오 값이어야 합니다.",
+    "bool_parsing": "예/아니오 값이어야 합니다.",
+    "string_type": "글자로 입력하세요.",
+    "list_type": "목록 형태여야 합니다.",
+    "literal_error": "허용된 값 중에서 고르세요.",
+    "json_invalid": "요청 형식(JSON)이 올바르지 않습니다.",
+    "model_attributes_type": "요청 형식이 올바르지 않습니다.",
+    "dict_type": "요청 형식이 올바르지 않습니다.",
+}
 
 
 class SessionError(Exception):
     """데모 세션 헤더 오류 (400)."""
 
 
-def store_dep(x_demo_session: str | None = Header(default=None)) -> BusinessStore:
-    """로컬은 SQLite 저장소, 데모는 세션 헤더로 찾은 메모리 저장소. 로컬 모드는 세션 헤더를 무시한다."""
+def store_dep(
+    response: Response,
+    x_demo_session: str | None = Header(default=None),
+    x_demo_client: str | None = Header(default=None, max_length=100),
+) -> BusinessStore:
+    """로컬은 SQLite 저장소, 데모는 세션 헤더로 찾은 메모리 저장소. 로컬 모드는 세션 헤더를 무시한다.
+
+    데모에서 세션을 새로 만들었으면 응답 헤더 X-Demo-Session-New: 1 (UI가 "데모 데이터 초기화" 안내에 쓴다).
+    X-Demo-Client는 UI가 프록시 헤더에서 읽은 방문자 IP로, 새 세션 수 제한에 쓴다.
+    """
     if settings.demo_mode:
         if not x_demo_session or not _SESSION.fullmatch(x_demo_session):
             raise SessionError(SESSION_MESSAGE)
-        return get_store(x_demo_session)
+        store, created = get_store_info(x_demo_session, x_demo_client)
+        if created:
+            response.headers["X-Demo-Session-New"] = "1"
+        return store
     return get_store()
 
 
@@ -186,8 +221,17 @@ def _field_message(err: dict) -> str:
         return "저장하지 않는 항목입니다."
     if err.get("type") == "missing":
         return "필수 항목입니다."
+    ctx = err.get("ctx") or {}
+    typ = err.get("type", "")
+    if typ in _KOREAN_MESSAGES:
+        return _KOREAN_MESSAGES[typ].format(**{k: _num(v) for k, v in ctx.items()})
     msg = str(err.get("msg", ""))
     return msg.removeprefix(_VALUE_ERROR_PREFIX)
+
+
+def _num(value: object) -> object:
+    """한도 숫자를 1,000 단위 쉼표로 (100000000 → 100,000,000)."""
+    return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else value
 
 
 async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -227,6 +271,8 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(LimitError, _error(400))
     app.add_exception_handler(BusinessRuleError, _error(400))
     app.add_exception_handler(SessionError, _error(400))
+    app.add_exception_handler(DemoBusyError, _error(503))
+    app.add_exception_handler(DemoRateError, _error(429))
     app.add_exception_handler(RequestValidationError, validation_handler)
 
     @app.middleware("http")
