@@ -106,6 +106,8 @@ CREATE INDEX payroll_month ON payroll_runs(year_month)
 """
 # 인덱스 n의 SQL = 버전 n → n+1. 새 버전은 끝에 덧붙이기만 한다 (이미 배포한 항목은 고치지 않는다)
 MIGRATIONS: tuple[str, ...] = (SCHEMA_V1,)
+# SQL의 열 이름 목록은 코드 상수(BUSINESS_COLUMNS·EMPLOYEE_COLUMNS)로만 만들고, 사용자 값은 모두 ? 자리표시자로 넘긴다.
+# 그래서 f-string 조립에 붙인 nosec B608은 오탐 처리다 (2단계 보안 감사에서 확인).
 MAX_CONTRACTS = 5_000  # 로컬 계약서 수 상한 (입력 폭주 방지)
 
 
@@ -234,7 +236,7 @@ class SqliteStore:
         marks = ", ".join("?" for _ in BUSINESS_COLUMNS)
         with self._tx() as conn:
             conn.execute(
-                f"INSERT OR REPLACE INTO business_profile (id, {cols}, updated_at) VALUES (1, {marks}, ?)",
+                f"INSERT OR REPLACE INTO business_profile (id, {cols}, updated_at) VALUES (1, {marks}, ?)",  # nosec B608
                 (*(data.get(c) for c in BUSINESS_COLUMNS), now),
             )
         return self.get_business() or {}
@@ -256,7 +258,7 @@ class SqliteStore:
             if conn.execute("SELECT count(*) FROM employees").fetchone()[0] >= self.max_employees:
                 raise LimitError(f"직원은 최대 {self.max_employees}명까지 등록할 수 있습니다.")
             cur = conn.execute(
-                f"INSERT INTO employees ({cols}, created_at, updated_at) VALUES ({marks}, ?, ?)",
+                f"INSERT INTO employees ({cols}, created_at, updated_at) VALUES ({marks}, ?, ?)",  # nosec B608
                 (*self._employee_values(data), now, now),
             )
             new_id = cur.lastrowid
@@ -266,7 +268,7 @@ class SqliteStore:
         sets = ", ".join(f"{c} = ?" for c in EMPLOYEE_COLUMNS)
         with self._tx() as conn:
             cur = conn.execute(
-                f"UPDATE employees SET {sets}, updated_at = ? WHERE id = ?",
+                f"UPDATE employees SET {sets}, updated_at = ? WHERE id = ?",  # nosec B608
                 (*self._employee_values(data), now, employee_id),
             )
             if cur.rowcount == 0:
