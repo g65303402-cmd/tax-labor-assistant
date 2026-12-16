@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 
 from app.config import settings
@@ -23,6 +26,9 @@ _PII_KEYS = frozenset({"employee_name", "employer_name", "workplace", "contract_
 # 모든 반복에 상한을 둔다. 상한 없는 [\w.+-]+@ 패턴은 긴 입력 하나로 서버를 수십 분 멈췄다 (보안 감사 지적).
 _PII_PATTERNS = PII_PATTERNS  # app/pii.py (직원 저장소와 같은 패턴)
 _EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,4}")
+# 이 요청에 등록 직원 정보가 쓰였는지 (켜지면 기록의 모든 문자열을 가림). Langfuse는 span을 만들고 고칠 때
+# 같은 스레드에서 mask를 부르므로 요청 처리 중에 켠 값이 그대로 보인다.
+_SENSITIVE: ContextVar[bool] = ContextVar("employee_data_in_request", default=False)
 MAX_MASK_TEXT = 20_000  # 이보다 긴 문자열은 검사하지 않고 통째로 가린다 (처리 시간 상한)
 
 
@@ -81,11 +87,34 @@ def mask_pii(*, data: object, **_: object) -> object:
     같은 기록 안에서 이름으로 확인되지 않아 남는다. 실제 직원 정보를 다룰 때는 LANGFUSE_RECORD_TEXT=false를 쓴다.
     """
     try:
+        if _SENSITIVE.get():
+            return _mask_all(data)
         names: set[str] = set()
         _collect_names(data, names)
         return _mask(data, frozenset(names))
     except Exception:  # noqa: BLE001 — 가리기에 실패하면 원문을 보내지 않고 통째로 가린다
         return MASK
+
+
+def _mask_all(data: object) -> object:
+    """모든 문자열을 가리고 구조만 남긴다. 숫자도 금액일 수 있어 함께 가린다 (bool·None은 남김)."""
+    if isinstance(data, dict):
+        return {k: _mask_all(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_mask_all(v) for v in data]
+    if isinstance(data, bool) or data is None:
+        return data
+    return MASK
+
+
+@contextmanager
+def sensitive_request() -> Iterator[None]:
+    """이 블록 안에서 만들어지는 관측 기록은 문자열·숫자를 모두 가린다 (직원 정보를 쓴 AI 상담 요청)."""
+    token = _SENSITIVE.set(True)
+    try:
+        yield
+    finally:
+        _SENSITIVE.reset(token)
 
 
 @lru_cache

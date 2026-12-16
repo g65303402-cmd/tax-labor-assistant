@@ -74,3 +74,151 @@
   .st-key-quick-chips button { min-height: 2.25rem; padding: 0.25rem 0.75rem; font-size: 0.9rem; }
   [data-testid="stMetricValue"] { font-size: 1.875rem; }
 }
+
+/* =====================================================================
+ * ERP 페이지 (3단계): 숫자 카드·빈 상태·데모 배너·직원 상세
+ * ===================================================================== */
+
+/* 넓은 화면에서 본문이 과하게 퍼지지 않게 (ERP 페이지는 wide, 채팅은 centered) */
+[data-testid="stMainBlockContainer"] { max-width: 1120px; }
+
+/* ---------- 숫자 카드 (st-key-stat-*) ---------- */
+[class*="st-key-stat-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+  height: 100%;
+  /* 카드 폭 기준 단위(cqi)로 긴 금액 글자를 줄이려고 카드를 컨테이너 쿼리 기준으로 삼는다 */
+  container-type: inline-size;
+  --stat-max: 2.25rem;
+}
+[class*="st-key-stat-"] [data-testid="stMetricValue"] { font-size: var(--stat-max); }
+/* 긴 값(키에 long·xlong·xxlong, ui.erp_helpers.stat_size): 카드가 좁으면 폭에 맞춰 작아지고 넓으면 기본 크기 그대로.
+   '4,583,800원'이 4칸 카드에서 '4,583,80…'로 잘리던 문제 해결 */
+[class*="st-key-stat-long-"] [data-testid="stMetricValue"] { font-size: min(var(--stat-max), 13cqi); }
+[class*="st-key-stat-xlong-"] [data-testid="stMetricValue"] { font-size: min(var(--stat-max), 11.4cqi); }
+[class*="st-key-stat-xxlong-"] [data-testid="stMetricValue"] { font-size: min(var(--stat-max), 9.5cqi); }
+[class*="st-key-stat-"] [data-testid="stMetricLabel"] p { font-size: 0.95rem; font-weight: 600; color: #4E5968; }
+[class*="st-key-stat-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+/* 아직 값이 없는 카드(준비 중·계산 전)는 숫자처럼 크게 쓰지 않는다 */
+[class*="st-key-stat-muted-"] [data-testid="stMetricValue"] { font-size: 1.25rem; font-weight: 700; color: #4E5968; }
+
+/* ---------- 안내 카드 (사업장 미등록 등) ---------- */
+[class*="st-key-notice-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+}
+[class*="st-key-notice-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+
+/* ---------- 빈 상태 카드 (st-key-empty-*) ---------- */
+[class*="st-key-empty-"] {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 2rem 1.5rem;
+  align-items: center;
+  text-align: center;
+}
+/* 머리 아이콘은 마크다운 안의 span[role=img]. 버튼 아이콘(stIconMaterial)까지 키우지 않게 범위를 좁힌다 */
+[class*="st-key-empty-"] [data-testid="stMarkdownContainer"] span[role="img"] { font-size: 2.25rem; color: #8B95A1; }
+[class*="st-key-empty-"] [data-testid="stMarkdownContainer"] p { text-align: center; }
+.st-key-error-connect { margin-top: 0.5rem; }
+
+/* ---------- 데모 배너: 연한 회색 면, 작은 글씨 (노랑·파랑 쓰지 않음) ---------- */
+.st-key-demo-banner {
+  background: #F7F8FA;
+  border: 1px solid #E5E8EB;
+  border-radius: 0.875rem;
+  padding: 0.6rem 0.9rem;
+}
+.st-key-demo-banner p { font-size: 0.9rem; color: #333D4B; margin: 0; }
+/* 두 줄로 넘어가도 아랫줄이 테두리에 잘리지 않게 (마크다운 기본 음수 아래 여백 제거) */
+.st-key-demo-banner [data-testid="stMarkdownContainer"], .st-key-demo-banner [data-testid="stElementContainer"] { margin-bottom: 0; height: auto; }
+.st-key-demo-banner { height: auto; }
+
+/* ---------- 직원 관리 ---------- */
+.muted { color: #4E5968; font-weight: 400; }
+.st-key-emp-toolbar { justify-content: space-between; margin-bottom: 0.75rem; }
+.st-key-emp-detail {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+}
+.emp-name { font-size: 1.25rem; font-weight: 700; color: #191F28; }
+.st-key-emp-detail button, .st-key-emp-retire-box { background: #FFFFFF; }
+.st-key-ef-actions, .st-key-dlg-actions-1, .st-key-dlg-actions-2 { flex-wrap: wrap; }
+
+/* ---------- 급여대장 ---------- */
+/* 4개가 한 줄인 금액 카드는 '12,345,678원'도 잘리지 않게 한 단계 작게 (그래도 본문보다 훨씬 큰 굵은 숫자) */
+[class*="st-key-stat-"][class*="-pay-"] { --stat-max: 1.75rem; }
+[class*="st-key-stat-"][class*="-fin-"] { --stat-max: 1.5rem; }
+.st-key-pay-toolbar, .st-key-pay-actions, .st-key-fin-actions { flex-wrap: wrap; }
+
+/* ---------- 계약서함 ---------- */
+.st-key-ct-viewer {
+  background: #F2F4F6;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+}
+.st-key-ct-viewer-head { justify-content: space-between; flex-wrap: nowrap; align-items: flex-start; }
+/* 모바일에서 제목이 길어도 [닫기]가 다음 줄 왼쪽으로 떨어지지 않고 오른쪽 위에 남게 */
+.st-key-ct-viewer-head > [data-testid="stElementContainer"]:first-child { flex: 1 1 auto; min-width: 0; }
+.st-key-ct-viewer-head > [data-testid="stElementContainer"]:last-child { flex: 0 0 auto; width: auto; }
+.st-key-ct-missing-actions, .st-key-ct-del-actions { flex-wrap: wrap; }
+
+/* ---------- 대시보드 패널 ---------- */
+.st-key-panel-deadlines, .st-key-panel-contracts {
+  border: 1px solid #E5E8EB;
+  border-radius: 1.25rem;
+  padding: 1.1rem 1.25rem;
+  height: 100%;
+}
+[class*="st-key-dash-missing-"] { justify-content: space-between; border-bottom: 1px solid #F2F4F6; }
+/* 한 줄에 놓인 카드·패널 높이를 맞춘다 (카드를 감싼 레이아웃 래퍼가 컬럼 높이만큼 늘어나게) */
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-stat-"]),
+[data-testid="stLayoutWrapper"]:has(> .st-key-panel-deadlines),
+[data-testid="stLayoutWrapper"]:has(> .st-key-panel-contracts) { flex: 1 1 auto; }
+[class*="st-key-stat-err-"] { background: #F2F4F6; border-radius: 1.25rem; padding: 1.1rem 1.25rem; height: 100%; }
+[class*="st-key-stat-"] [data-testid="stPageLink"] a, [class*="st-key-stat-"] button { padding-left: 0; }
+
+/* ---------- 세무 기한 한 줄 (st-key-tax-ev-*) ---------- */
+[class*="st-key-tax-ev-"] { padding: 0.75rem 0 0.9rem; border-bottom: 1px solid #E5E8EB; }
+[class*="st-key-tax-ev-"] [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
+[class*="st-key-tax-ev-"] [data-testid="stMarkdownContainer"] p { display: flex; gap: 0.875rem; align-items: flex-start; margin: 0; }
+/* D-day: 중립 진한 글자 + 굵게. 7일 이내는 진한 테두리로만 강조 (빨강은 기한 초과·위반에만, 에메랄드는 정상·확정에만) */
+.dday {
+  flex: 0 0 auto;
+  min-width: 3.75rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #333D4B;
+  background: #F2F4F6;
+  border: 1px solid #F2F4F6;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.dday-soon { color: #191F28; border-color: #4E5968; background: #FFFFFF; }
+.ev-body { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.ev-title { font-weight: 600; color: #191F28; }
+.ev-meta { font-size: 0.9rem; color: #4E5968; }
+.ev-shift { font-size: 0.875rem; color: #4E5968; }
+.ev-shift::before { content: "↪ "; }
+[class*="st-key-tc-month-"] { margin-top: 0.75rem; }
+[class*="st-key-tc-month-"] h4 { padding-bottom: 0.25rem; }
+.st-key-tc-toggles { flex-wrap: wrap; row-gap: 0.25rem; }
+
+@media (max-width: 640px) {
+  [class*="st-key-stat-"] { --stat-max: 1.875rem; }
+  [class*="st-key-stat-muted-"] [data-testid="stMetricValue"] { font-size: 1.125rem; }
+  /* 손가락으로 누르기 쉬운 높이 (44px 이상) */
+  [data-testid="stMain"] button, [data-testid="stMain"] input:not([type="checkbox"]):not([type="radio"]) { min-height: 2.75rem; }
+}
+
+/* 한글이 낱말 중간에서 줄바뀜되지 않게 (390px에서 '클\n라우드' 방지) */
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
+[data-testid="stCaptionContainer"] p, [data-testid="stAlertContentError"] p, [data-testid="stWidgetLabel"] p {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}

@@ -163,3 +163,17 @@ def test_cross_site_post_blocked(erp_client, origin, status):
     assert erp_client.post("/payroll/2026-04/calculate", headers=headers).status_code == status
     # 읽기 요청은 Origin과 무관 (브라우저가 응답을 읽지 못한다: CORS 미사용)
     assert erp_client.get("/employees", headers={"origin": "http://evil.example"}).status_code == 200
+
+
+@pytest.mark.parametrize(("overrides", "expected"), [
+    ({"wage_amount": 0}, "1 이상이어야 합니다."),
+    ({"wage_amount": 100_000_001, "nontaxable": 0}, "100,000,000 이하여야 합니다."),
+    ({"wage_amount": "abc"}, "정수(원 단위 숫자)로 입력하세요."),
+    ({"name": "가" * 31}, "30자 이하로 입력하세요."),
+    ({"employment_type": "x"}, "허용된 값 중에서 고르세요."),
+])
+def test_validation_messages_are_korean(erp_client, overrides, expected):
+    r = erp_client.post("/employees", json=employee_body(**overrides))
+    assert r.status_code == 422
+    assert expected in [f["message"] for f in r.json()["fields"]]
+    assert not any(c.isascii() and c.isalpha() for f in r.json()["fields"] for c in f["message"] if c not in "JSON")

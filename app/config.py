@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     demo_max_sessions: int = 50  # 메모리에 두는 데모 세션 수 상한 (넘으면 가장 오래 안 쓴 세션부터 폐기)
     demo_session_ttl_s: int = 3600  # 마지막 요청 뒤 이 시간이 지나면 데모 세션 폐기
     demo_max_employees: int = 10  # 데모 세션당 직원 수 (시드 4명 포함)
+    demo_session_min_idle_s: int = 600  # 이 시간 안에 쓴 데모 세션은 꽉 차도 밀어내지 않는다 (새 세션은 503)
+    demo_new_sessions_per_ip_hour: int = 5  # 방문자(X-Demo-Client)당 시간당 새 데모 세션 수
     # 로컬 모드에서 받는 Host 헤더. 다른 웹페이지가 DNS 리바인딩으로 직원 API를 부르는 것을 막는다 (데모 모드는 검사 안 함)
     allowed_hosts: list[str] = ["127.0.0.1", "localhost"]
 

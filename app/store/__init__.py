@@ -80,8 +80,13 @@ _demo_sessions = None  # DemoSessions (지연 생성)
 _select_lock = threading.Lock()
 
 
-def get_store(session_id: str | None = None) -> BusinessStore:
-    """로컬 모드는 경로당 SqliteStore 하나, 데모 모드는 세션별 MemoryStore.
+def get_store(session_id: str | None = None, client: str | None = None) -> BusinessStore:
+    """로컬 모드는 경로당 SqliteStore 하나, 데모 모드는 세션별 MemoryStore."""
+    return get_store_info(session_id, client)[0]
+
+
+def get_store_info(session_id: str | None = None, client: str | None = None) -> tuple[BusinessStore, bool]:
+    """(저장소, 데모 세션을 방금 새로 만들었는지). 로컬 모드는 항상 False.
 
     데모 모드에서는 sqlite_store 모듈을 불러오지도 않는다 (DB 파일이 생길 경로 자체를 없앰).
     """
@@ -99,9 +104,11 @@ def get_store(session_id: str | None = None) -> BusinessStore:
                 _demo_sessions = DemoSessions(
                     max_sessions=settings.demo_max_sessions, ttl_s=settings.demo_session_ttl_s,
                     max_employees=settings.demo_max_employees, seed=seed_store,
+                    min_idle_s=settings.demo_session_min_idle_s,
+                    new_per_client_hour=settings.demo_new_sessions_per_ip_hour,
                 )
             sessions = _demo_sessions
-        return sessions.get(session_id)
+        return sessions.get(session_id, client)
 
     path = settings.business_db_path
     with _select_lock:
@@ -111,7 +118,7 @@ def get_store(session_id: str | None = None) -> BusinessStore:
 
             store = SqliteStore(path, max_employees=settings.max_employees)
             _local_stores[path] = store
-        return store
+        return store, False
 
 
 def reset_stores() -> None:

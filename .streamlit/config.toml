@@ -25,6 +25,13 @@ greenTextColor = "#0B7A5A"
 blueColor = "#4E5968"
 blueBackgroundColor = "#F2F4F6"
 blueTextColor = "#333D4B"
+# 주의 안내(st.warning: 데모 혼잡·한도 등)도 노란색 대신 중립 회색으로. 빨강(#B42318)은 오류·위반에만 쓴다
+yellowColor = "#4E5968"
+yellowBackgroundColor = "#F2F4F6"
+yellowTextColor = "#333D4B"
+orangeColor = "#4E5968"
+orangeBackgroundColor = "#F2F4F6"
+orangeTextColor = "#333D4B"
 # 외부 CDN 글꼴을 불러오지 않는다 (개인정보·로컬 우선). Pretendard가 설치된 PC면 그것을, 없으면 OS 기본 한글 글꼴을 쓴다
 font = "Pretendard, 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif"
 headingFont = "Pretendard, 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif"

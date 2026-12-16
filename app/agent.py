@@ -7,6 +7,7 @@
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import date
 
 from app import guardrails
@@ -159,8 +160,17 @@ def _finish(answer_text: str, trace: list, documents: list, draft: dict, started
 
 
 @observe(name="answer")
-def answer(question: str, history: list | None = None, contract_draft: dict | None = None) -> dict:
-    """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다."""
+def answer(
+    question: str,
+    history: list | None = None,
+    contract_draft: dict | None = None,
+    tool_defaults: Callable[[str, dict], tuple[dict, list[str]]] | None = None,
+) -> dict:
+    """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다.
+
+    tool_defaults(도구 이름, 인자) -> (채운 인자, 채운 인자 이름들): 등록 직원 정보로 비어 있는 계산 도구 인자를 채운다.
+    /chat이 허용 조건(로컬·Ollama·토글 켬)을 확인한 뒤에만 넘긴다. 계약서 도구에는 쓰지 않는다.
+    """
     today = date.today()
     system = (
         f"{SYSTEM_PROMPT}\n\n오늘 날짜: {today:%Y-%m-%d} (올해는 {today.year}년, 내년은 {today.year + 1}년, 작년은 {today.year - 1}년. "
@@ -211,6 +221,8 @@ def answer(question: str, history: list | None = None, contract_draft: dict | No
                     prev_end = draft.get("end_date", "")
                     draft = args = _merge_draft(draft, args)
                     dropped_end = prev_end if prev_end and "end_date" not in draft else ""
+                elif tool_defaults is not None:
+                    args, _filled = tool_defaults(name, args)
                 result = _execute(name, args)
                 if dropped_end and isinstance(result.get("warnings"), list):
                     # 병합 단계에서 종료일을 지웠으면 조용히 넘기지 않고 사용자에게 알린다 (QA 지적)
