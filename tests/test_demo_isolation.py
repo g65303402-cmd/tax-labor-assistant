@@ -50,7 +50,9 @@ def test_seed_hourly_wage_meets_minimum():
 
 def test_sessions_are_isolated(demo):
     demo.post("/employees", json=employee_body(name="A의 직원"), headers=_h(A))
-    demo.delete("/employees/1", headers=_h(A))
+    # 시드 직원에게 확정 급여·계약서가 있어 force로 지운다 (보존 의무 확인 뒤 삭제)
+    assert demo.delete("/employees/1", headers=_h(A)).status_code == 409
+    demo.delete("/employees/1?force=true", headers=_h(A))
     demo.put("/employees/2", json=employee_body(name="A가 고침"), headers=_h(A))
     names_b = [e["name"] for e in demo.get("/employees", headers=_h(B)).json()["employees"]]
     assert names_b == ["샘플 김하늘", "샘플 이보람", "샘플 박서준", "샘플 최다은"]
@@ -87,7 +89,7 @@ def test_session_ttl_restarts_with_fresh_seed():
     now = [0.0]
     sessions = DemoSessions(max_sessions=3, ttl_s=60, max_employees=10, seed=seed_store, clock=lambda: now[0])
     s, _ = sessions.get("s1")
-    s.delete_employee(1)
+    s.delete_employee(1, force=True)
     now[0] = 61
     fresh, created = sessions.get("s1")
     assert created
@@ -193,3 +195,40 @@ def test_health_flags(erp_client, monkeypatch):
     monkeypatch.setattr(settings, "demo_mode", False)
     monkeypatch.setattr(settings, "llm_backend", "vllm")
     assert erp_client.get("/health", params={"deep": False}).json()["employee_context"] is False
+
+
+def test_seed_has_finalized_history_and_one_contract():
+    from datetime import datetime
+
+    from app.store import KST, seed
+    from app.store.seed import history_months
+
+    today = datetime(2026, 12, 22, tzinfo=KST)  # 실행일과 무관하게 고정
+    s = MemoryStore()
+    s.put_business(seed.seed_business(), seed.now_kst())
+    for employee in seed.seed_employees():
+        s.add_employee(employee, seed.now_kst())
+    seed.seed_history(s, today)
+    months = history_months(today)
+    assert months == ["2026-09", "2026-10", "2026-11"]
+    assert all(s.month_status(ym) == "finalized" and s.get_payroll(ym) for ym in months)
+    names = {e["id"]: e["name"] for e in s.list_employees()}
+    assert [names[c["employee_id"]] for c in s.list_contracts()] == ["샘플 김하늘"]
+    # 샘플 입사월(2026-03)보다 앞선 달은 넣지 않는다
+    assert history_months(datetime(2026, 4, 15, tzinfo=KST)) == ["2026-03"]
+    assert history_months(datetime(2027, 1, 5, tzinfo=KST)) == ["2026-10", "2026-11", "2026-12"]
+    # 급여 계산이 지원하지 않는 2027년 이후 달은 넣지 않는다
+    assert history_months(datetime(2027, 3, 5, tzinfo=KST)) == ["2026-12"]
+    assert history_months(datetime(2027, 6, 5, tzinfo=KST)) == []
+
+
+def test_seed_history_failure_still_opens_session(monkeypatch):
+    from app.store import seed
+
+    def boom(store, today=None):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(seed, "seed_history", boom)
+    s = MemoryStore()
+    seed.seed_store(s)
+    assert len(s.list_employees()) == 4 and not s.list_contracts()
