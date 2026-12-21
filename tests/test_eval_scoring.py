@@ -121,6 +121,12 @@ QA2_RIGHT = [
     ("holiday-14h", "weekly_holiday_pay", "주 15시간 미만이라 주휴수당을 안 줘도 됩니다."),
     ("holiday-14h", "weekly_holiday_pay", "주 14시간이면 주휴수당이 생기지 않습니다. 주 15시간 이상이면 주휴수당이 발생합니다."),
     ("holiday-14h", "weekly_holiday_pay", "주 15시간 미만이라 주휴수당은 주지 않으셔도 됩니다."),
+    # 이중 부정 (2026-12-22 클라우드 평가 오채점)
+    ("law-holiday-under5", "search_law",
+     ("아니요, 주휴수당 지급 의무는 상시 근로자 수와 관계없이 적용됩니다. "
+     "상시 근로자 수가 5인 미만이라고 해서 주휴수당 지급 의무가 없는 것은 아닙니다.")),
+    ("law-holiday-under5", "search_law", "3명이어도 주휴수당을 안 줘도 되는 것은 아닙니다."),
+    ("law-holiday-under5", "search_law", "5인 미만이라고 주휴수당 지급 의무가 없지는 않습니다."),
 ]
 
 
