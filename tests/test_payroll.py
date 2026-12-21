@@ -88,3 +88,75 @@ def test_weekly_holiday_explanation_names_juhyu_hours_not_break_time():
     assert "주휴시간 = 주 20시간 ÷ 40 × 8시간 = 4시간" in r.explanation
     assert "41,280원" in r.explanation and "휴게" not in r.explanation  # '휴게시간'으로 잘못 설명한 사례
     assert "15시간 미만" in p.weekly_holiday_pay(10_320, 14).explanation
+
+
+# --- 시급으로 최저임금 확인 (2026-12-21 공개 데모 오답: LLM이 주휴시간을 빼고 월급을 환산해 '부족'으로 답함) ---
+
+
+def test_minimum_wage_hourly_equal_is_compliant_with_holiday_hours():
+    r = p.check_minimum_wage(hourly_wage=10_320, weekly_hours=40)
+    assert r.compliant
+    assert r.shortfall_monthly == 0
+    assert r.monthly_hours == 209  # 주휴시간 포함
+    assert r.monthly_wage == 2_156_880
+    assert "주휴시간 포함" in r.notes[0]
+
+
+def test_minimum_wage_hourly_below_minimum():
+    r = p.check_minimum_wage(hourly_wage=10_000, weekly_hours=40)
+    assert not r.compliant
+    assert r.shortfall_monthly == (10_320 - 10_000) * 209
+
+
+def test_minimum_wage_hourly_takes_precedence_over_wrong_monthly():
+    # LLM이 주휴를 뺀 월급(1,787,616원)을 함께 넣어도 시급으로 판단한다
+    r = p.check_minimum_wage(1_787_616, 40, hourly_wage=10_320)
+    assert r.compliant
+    assert r.monthly_wage == 2_156_880
+
+
+def test_minimum_wage_hourly_short_week_has_no_holiday_hours():
+    r = p.check_minimum_wage(hourly_wage=10_320, weekly_hours=10)
+    assert r.compliant
+    assert "주휴시간 포함" not in r.notes[0]
+
+
+def test_minimum_wage_hourly_over_40_counts_only_40_and_notes_overtime():
+    r = p.check_minimum_wage(hourly_wage=10_320, weekly_hours=48)
+    assert r.compliant
+    assert r.counted_weekly_hours == 40
+    assert r.monthly_hours == 209
+    assert "1.5배" in r.notes[1]
+    small = p.check_minimum_wage(hourly_wage=10_320, weekly_hours=48, employees=3)
+    assert "가산 없이" in small.notes[1]
+
+
+def test_minimum_wage_needs_monthly_or_hourly():
+    import pytest
+
+    with pytest.raises(ValueError):
+        p.check_minimum_wage()
+    with pytest.raises(ValueError):
+        p.check_minimum_wage(hourly_wage=-1)
+
+
+def test_minimum_wage_tool_accepts_hourly_via_registry():
+    from app.tools.registry import run_tool
+
+    r = run_tool("check_minimum_wage", {"hourly_wage": 10_320, "weekly_hours": 40})
+    assert r["compliant"] is True
+    assert "error" in run_tool("check_minimum_wage", {"weekly_hours": 40})
+
+
+def test_minimum_wage_hourly_rejects_bool_inf_and_huge():
+    from app.tools.registry import run_tool
+
+    for bad in (True, float("inf"), 1e28, 1_000_001):
+        assert "error" in run_tool("check_minimum_wage", {"hourly_wage": bad, "weekly_hours": 40}), bad
+
+
+def test_minimum_wage_hourly_fraction_below_minimum_not_hidden():
+    r = p.check_minimum_wage(hourly_wage=10_319.9, weekly_hours=40)
+    assert not r.compliant
+    assert r.shortfall_monthly >= 1
+    assert "시급 10,319원" in r.notes[0]

@@ -58,6 +58,8 @@ def _card(tool: str, r: dict) -> ResultCard | None:
     if tool == "check_minimum_wage":
         # 환산 시급은 내림: 10,319.62원을 10,320원으로 반올림하면 위반이 가려진다 (QA)
         rate = f"환산 시급 {won_floor(r.get('effective_hourly'))} · 올해 최저 {won(r.get('minimum_hourly'))}"
+        if _positive(r.get("minimum_monthly")) and r.get("monthly_hours"):  # '최저 월급 얼마?' 질문에 바로 답이 보이게
+            rate += f" · 최저 월급 {won(r['minimum_monthly'])} (월 {r['monthly_hours']}시간)"
         if r.get("compliant"):
             return ResultCard([("최저임금", "지키고 있어요")], rate)
         return ResultCard([("최저임금 부족분 (월)", won(r.get("shortfall_monthly")))], rate, ok=False)

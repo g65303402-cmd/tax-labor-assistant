@@ -35,7 +35,7 @@ def run_tool(name: str, arguments: dict) -> dict:
     arguments = {k: v for k, v in arguments.items() if k in allowed}
     try:
         return asdict(fn(**arguments))
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, ArithmeticError) as e:  # ArithmeticError: decimal.InvalidOperation 등 (보안 감사)
         return {"error": f"도구 인자 오류: {e}"}
     except withholding.WageTableError as e:  # 간이세액표 파일이 없거나 형식이 다르면 서버를 죽이지 않고 안내한다
         return {"error": str(e)}

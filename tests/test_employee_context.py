@@ -246,3 +246,20 @@ def test_hint_gives_local_llm_registered_values(erp_client, chat_with_tool, monk
     seen2 = chat_with_tool({})
     erp_client.post("/chat", json={"message": "월급 200만원 실수령액", "use_employee_data": True})
     assert agent.EMPLOYEE_HINT not in seen2["messages"][0]["content"]  # 직원을 못 찾으면 안내 없음
+
+
+def test_minimum_wage_uses_hourly_for_hourly_employee_and_monthly_for_salaried():
+    from app.employee_context import fill
+    from app.tools.registry import run_tool
+
+    hourly_emp = {"name": "박알바", "employment_type": "regular", "wage_type": "hourly", "wage_amount": 10_320,
+                  "weekly_hours": 48, "hire_date": "2026-01-02"}
+    args, _ = fill("check_minimum_wage", {}, hourly_emp, {"employee_count": 10})
+    assert args["hourly_wage"] == 10_320 and "monthly_wage" not in args
+    assert run_tool("check_minimum_wage", args)["compliant"] is True  # 월 환산 비교였다면 5인 이상·48시간에서 '부족'
+
+    salaried = {"name": "김월급", "employment_type": "regular", "wage_type": "monthly", "wage_amount": 2_000_000,
+                "weekly_hours": 40, "hire_date": "2026-01-02"}
+    args, _ = fill("check_minimum_wage", {"hourly_wage": 10_320}, salaried, {"employee_count": 6})
+    assert "hourly_wage" not in args and args["monthly_wage"] == 2_000_000
+    assert run_tool("check_minimum_wage", args)["compliant"] is False

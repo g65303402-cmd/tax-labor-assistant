@@ -7,6 +7,7 @@ LLM은 어떤 함수를 부를지 결정한 뒤 결과를 설명만 한다.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from fractions import Fraction
@@ -112,14 +113,65 @@ class MinimumWageCheck:
     legal_basis: str = "최저임금법 제6조, 고용노동부고시 제2025-47호"
 
 
+MAX_HOURLY_WAGE = 1_000_000  # 시급 입력 상한 (비현실적인 값·inf 차단)
+
+
+def _check_minimum_hourly(hourly_wage: float, weekly_hours: float, employees: int | None, rates: Rates) -> MinimumWageCheck:
+    """시급제: 시급을 최저시급과 바로 비교하고, 월 금액은 주휴시간을 포함한 월 소정근로시간으로 환산해 보여 준다.
+
+    주 40시간 초과분은 소정근로시간이 아니므로 월 환산에는 주 40시간까지만 넣고, 초과분은 안내만 붙인다
+    (시급제는 초과 시간도 시간마다 따로 받으므로 시급 비교만으로 위반 여부가 정해진다).
+    """
+    # LLM 인자는 공개 데모 방문자가 유도할 수 있다: bool·inf·비현실적으로 큰 값은 Decimal 예외로 /chat을 500으로
+    # 끝내지 않게 TypeError·ValueError로 돌려 LLM이 다시 묻게 한다 (보안 감사 중간)
+    if isinstance(hourly_wage, bool) or not isinstance(hourly_wage, int | float):
+        raise TypeError("시급은 숫자여야 합니다.")
+    _non_negative(hourly_wage=hourly_wage)
+    if not math.isfinite(hourly_wage) or hourly_wage > MAX_HOURLY_WAGE:
+        raise ValueError(f"시급은 {MAX_HOURLY_WAGE:,}원 이하로 입력해 주세요.")
+    counted = min(float(weekly_hours), float(FULL_TIME_WEEKLY_HOURS))
+    hours = monthly_standard_hours(counted)
+    monthly = int((Decimal(str(hourly_wage)) * hours).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    minimum_monthly = rates.minimum_hourly_wage * hours
+    compliant = hourly_wage >= rates.minimum_hourly_wage
+    holiday = "주휴시간 포함 " if counted >= 15 else ""
+    notes = [
+        (
+            f"시급 {math.floor(hourly_wage):,}원을 최저시급 {rates.minimum_hourly_wage:,}원과 바로 비교했습니다. "
+            f"월로 환산하면 {holiday}월 {hours}시간 × 시급 = {monthly:,}원입니다."
+        )
+    ]
+    over = weekly_hours - FULL_TIME_WEEKLY_HOURS
+    if over > 0:
+        small = employees is not None and employees < 5
+        premium = "가산 없이 시급대로" if small else "시급의 1.5배(상시 5명 이상)"
+        notes.append(f"주 40시간을 넘는 {over:g}시간분은 월 환산에 넣지 않았습니다. 그 시간분은 {premium} 따로 줘야 합니다.")
+    return MinimumWageCheck(
+        monthly_wage=monthly,
+        monthly_hours=hours,
+        effective_hourly=round(float(hourly_wage), 2),
+        minimum_hourly=rates.minimum_hourly_wage,
+        minimum_monthly=minimum_monthly,
+        compliant=compliant,
+        shortfall_monthly=0 if compliant else max(1, minimum_monthly - monthly),  # 미달인데 0원으로 보이지 않게 (QA)
+        counted_weekly_hours=counted,
+        notes=notes,
+    )
+
+
 def check_minimum_wage(
-    monthly_wage: int,
+    monthly_wage: int | None = None,
     weekly_hours: float = 40,
     employees: int | None = None,
     overtime_paid_separately: bool = False,
     rates: Rates = CURRENT,
+    hourly_wage: float | None = None,
 ) -> MinimumWageCheck:
-    """월급이 최저임금 이상인지 확인. monthly_wage에는 최저임금 산입 대상 임금만 넣는다.
+    """월급 또는 시급이 최저임금 이상인지 확인. monthly_wage에는 최저임금 산입 대상 임금만 넣는다.
+
+    시급(hourly_wage)을 주면 시급을 최저시급과 바로 비교하고 월급은 넣지 않는다 (시급이 있으면 월급보다 우선).
+    LLM이 시급을 월급으로 직접 바꾸면 주휴시간을 빼먹어 '부족'으로 잘못 답한 사례가 있어
+    (2026-12-21 공개 데모), 월 환산은 이 함수가 주휴시간을 포함한 월 소정근로시간으로 한다.
 
     주 40시간 초과 근무의 처리:
     - 상시 4명 이하: 근로시간 제한(근로기준법 제50조)과 가산수당(제56조)이 적용되지 않으므로
@@ -130,9 +182,13 @@ def check_minimum_wage(
     - 연장근로수당을 따로 준다고 밝힌 경우(overtime_paid_separately)에만 월급을 주 40시간분 기본급으로 보고
       40시간 기준과 비교한다 (소정근로시간 외 임금은 최저임금에 산입하지 않는다: 최저임금법 제6조 제4항 제1호).
     """
-    _non_negative(monthly_wage=monthly_wage)
     if weekly_hours <= 0:
         raise ValueError("1주 소정근로시간은 0보다 커야 합니다.")
+    if hourly_wage:  # 0·None이면 월급으로 비교
+        return _check_minimum_hourly(hourly_wage, weekly_hours, employees, rates)
+    if monthly_wage is None:
+        raise ValueError("월급(monthly_wage)이나 시급(hourly_wage) 중 하나는 있어야 합니다.")
+    _non_negative(monthly_wage=monthly_wage)
     notes: list[str] = []
     small = employees is not None and employees < 5
     over = max(0.0, weekly_hours - FULL_TIME_WEEKLY_HOURS)
@@ -325,11 +381,18 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "check_minimum_wage",
-            "description": "월급이 2026년 최저임금 이상인지 확인한다.",
+            "description": "월급이나 시급이 2026년 최저임금 이상인지 확인한다. 최저 월급이 얼마인지 물을 때도 쓴다.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "monthly_wage": {"type": "integer", "description": "최저임금 산입 대상 월급(원)"},
+                    "monthly_wage": {
+                        "type": "integer",
+                        "description": "사용자가 말한 월급(원). 시급만 말했으면 넣지 않는다(직접 월급으로 바꾸지 말 것)",
+                    },
+                    "hourly_wage": {
+                        "type": "number",
+                        "description": "사용자가 말한 시급(원). 시급을 말했으면 이것만 넣는다. 월 환산(주휴시간 포함)은 도구가 한다",
+                    },
                     "weekly_hours": {"type": "number", "description": "1주 근로시간, 기본 40"},
                     "employees": {
                         "type": "integer",
@@ -340,7 +403,7 @@ TOOL_SCHEMAS = [
                         "description": "월급과 별도로 연장근로수당을 따로 준다고 사용자가 밝힌 경우에만 true. 언급이 없으면 생략(월급을 연장수당 포함 총액으로 본다)",
                     },
                 },
-                "required": ["monthly_wage"],
+                "required": [],  # 월급·시급 중 하나 (함수가 확인)
             },
         },
     },

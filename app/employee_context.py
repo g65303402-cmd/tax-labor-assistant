@@ -96,7 +96,9 @@ def defaults_for(tool: str, employee: dict, business: dict | None, today: date |
                     "children": e.get("children") if is_worker else None, "company_size": company_size},
         "social_insurance": {"monthly_wage": monthly, "nontaxable": nontaxable if is_worker else None,
                              "company_size": company_size},
-        "check_minimum_wage": {"monthly_wage": monthly, "weekly_hours": weekly, "employees": headcount},
+        # 시급제는 시급으로 비교한다 (월 환산값으로 비교하면 주 40시간 초과·5인 이상에서 '부족'으로 잘못 나온다: QA)
+        "check_minimum_wage": {**({"hourly_wage": hourly} if hourly is not None and is_worker else {"monthly_wage": monthly}),
+                               "weekly_hours": weekly, "employees": headcount},
         "weekly_holiday_pay": {"hourly_wage": hourly, "weekly_hours": weekly},
         "overtime_pay": {"hourly_wage": hourly, "employees": headcount},
         "annual_leave_days": {"service_months": _service_months(e, today or date.today()) if is_worker else None,
@@ -148,9 +150,15 @@ def _empty(value: object, key: str = "") -> bool:
 
 
 def fill(tool: str, args: dict, employee: dict, business: dict | None, today: date | None = None) -> tuple[dict, list[str]]:
-    """비어 있는 인자만 직원 값으로 채운다. (새 인자, 채운 인자 이름들)."""
+    """비어 있는 인자만 직원 값으로 채운다. (새 인자, 채운 인자 이름들).
+
+    예외: 월급제 직원의 최저임금 확인에서는 LLM이 넣은 시급을 버리고 등록 월급으로 비교한다.
+    """
     filled: list[str] = []
     merged = dict(args)
+    if tool == "check_minimum_wage" and employee.get("wage_type") == "monthly":
+        # 월급제 직원: 시급이 월급보다 우선이라, LLM이 참고값(최저시급 등)을 시급으로 넣으면 등록 월급이 무시된다 (QA)
+        merged.pop("hourly_wage", None)
     for key, value in defaults_for(tool, employee, business, today).items():
         if _empty(merged.get(key), key):
             merged[key] = value
