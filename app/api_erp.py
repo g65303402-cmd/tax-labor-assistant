@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.business_lookup import LookupUnavailable, lookup, normalize_business_number
 from app.config import settings
 from app.payroll_service import BusinessRuleError, calculate_month, finalize_month, read_month
 from app.store import BusinessStore, ConflictError, LimitError, NotFoundError, get_store, get_store_info, now_kst
@@ -92,6 +94,39 @@ def get_business(store: Store):
 @router.put("/business")
 def put_business(body: BusinessIn, store: Store):
     return {"configured": True, **store.put_business(body.model_dump(), now_kst())}
+
+
+class BusinessLookupIn(BaseModel):
+    """사업자번호 조회 요청. 번호는 저장하지 않는다."""
+
+    model_config = ConfigDict(extra="forbid")
+    business_number: str = Field(max_length=20)
+
+    @field_validator("business_number")
+    @classmethod
+    def _number(cls, v: str) -> str:
+        return normalize_business_number(v)
+
+
+LOOKUP_UNAVAILABLE_MESSAGES = {
+    "no_key": "조회 기능이 설정되지 않았습니다. 과세 유형을 직접 선택해 주세요.",
+    "network": "국세청 조회에 연결하지 못했습니다. 잠시 뒤 다시 시도하거나 직접 선택해 주세요.",
+    "timeout": "국세청 조회에 연결하지 못했습니다. 잠시 뒤 다시 시도하거나 직접 선택해 주세요.",
+    "rate_limited": "조회 한도를 넘었습니다. 잠시 뒤 다시 시도하거나 직접 선택해 주세요.",
+    "upstream_error": "국세청 조회에 실패했습니다. 직접 선택해 주세요.",
+}
+
+
+@router.post("/business/lookup")
+def lookup_business(body: BusinessLookupIn):
+    """사업자번호로 과세 유형·휴폐업 상태를 조회한다 (저장소를 쓰지 않고, 저장하지 않는다)."""
+    return lookup(body.business_number).to_dict()
+
+
+async def lookup_unavailable_handler(_request: Request, exc: LookupUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=503, content={
+        "error": LOOKUP_UNAVAILABLE_MESSAGES.get(exc.reason, LOOKUP_UNAVAILABLE_MESSAGES["upstream_error"]),
+        "reason": exc.reason})
 
 
 # ---- 직원 ----
@@ -273,6 +308,7 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(SessionError, _error(400))
     app.add_exception_handler(DemoBusyError, _error(503))
     app.add_exception_handler(DemoRateError, _error(429))
+    app.add_exception_handler(LookupUnavailable, lookup_unavailable_handler)
     app.add_exception_handler(RequestValidationError, validation_handler)
 
     @app.middleware("http")

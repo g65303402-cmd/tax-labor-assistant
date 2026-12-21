@@ -438,3 +438,86 @@ def test_dashboard_tour_hidden_outside_demo(fake_api):
     assert not at.exception
     assert "처음 오셨나요" not in _all_text(at)
     assert not any(p.label == "1. 급여대장" for p in at.get("page_link"))
+
+
+# ---------- 사업자번호로 과세 유형 채우기 ----------
+@pytest.fixture
+def business_tab(fake_api, monkeypatch):
+    """직원 관리 > 사업장 정보 탭을 연다. /business/lookup 응답은 lookup["response"]로 고른다."""
+    from ui import session
+    from ui.api_client import ApiResult
+
+    state, calls = fake_api
+    state["business"] = {"configured": True, "name": "다온분식", "address": "", "employee_count": 3,
+                         "tax_type": "simplified", "industry": None, "company_size": "under_150"}
+    lookup = {"response": ApiResult(True, 200, data={
+        "result": "found", "tax_type": "general", "tax_type_raw": "일반과세자", "business_state": "active",
+        "closed_date": None, "messages": ["국세청 조회 결과 '일반과세자'로 확인되어 과세 유형을 입력했습니다."]}),
+        "bodies": []}
+    inner = session.api
+
+    def api(method, path, *, json=None, params=None, long=False):
+        if path == "/business/lookup":
+            calls.append((method, path))
+            lookup["bodies"].append(json)
+            return lookup["response"]
+        if path == "/business" and method == "PUT":
+            state["bodies"].append(json)
+            return ApiResult(True, 200, data={"configured": True, **json})
+        return inner(method, path, json=json, params=params, long=long)
+
+    monkeypatch.setattr(session, "api", api)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.session_state["employees_tab"] = "사업장 정보"
+    at.switch_page("views/employees.py").run()
+    assert not at.exception
+    return at, lookup, state, calls
+
+
+def test_lookup_fills_tax_type_without_saving_number(business_tab):
+    at, lookup, state, calls = business_tab
+    assert at.session_state["bf_tax_type"] == "simplified"
+    at.text_input(key="bn_number").input("123-45-67890").run()
+    at.button(key="bn-lookup").click().run()
+    assert not at.exception
+    assert lookup["bodies"] == [{"business_number": "1234567890"}]
+    assert at.session_state["bf_tax_type"] == "general"
+    text = _all_text(at) + " ".join(s.value for s in at.success)
+    assert "일반과세자" in text and "'간이과세자'에서 '일반과세자'로 바꿨습니다" in text
+    assert ("PUT", "/business") not in calls  # 조회만으로는 저장하지 않는다
+    at.button(key="bf-submit").click().run()
+    assert state["bodies"] and "1234567890" not in str(state["bodies"][-1])
+    assert state["bodies"][-1]["tax_type"] == "general"
+
+
+def test_lookup_bad_format_does_not_call_server(business_tab):
+    at, lookup, _state, _calls = business_tab
+    at.text_input(key="bn_number").input("12345").run()
+    at.button(key="bn-lookup").click().run()
+    assert not lookup["bodies"] and "숫자 10자리" in _all_text(at)
+    assert at.session_state["bf_tax_type"] == "simplified"
+
+
+def test_lookup_failure_keeps_form_and_shows_server_message(business_tab):
+    from ui.api_client import ApiResult
+
+    at, lookup, _state, _calls = business_tab
+    lookup["response"] = ApiResult(False, 503, data={"error": "조회 기능이 설정되지 않았습니다. 과세 유형을 직접 선택해 주세요.",
+                                                     "reason": "no_key"}, error="x", kind="http")
+    at.text_input(key="bn_number").input("1234567890").run()
+    at.button(key="bn-lookup").click().run()
+    assert "조회 기능이 설정되지 않았습니다" in _all_text(at)
+    assert at.session_state["bf_tax_type"] == "simplified"
+
+
+def test_lookup_closed_warns_and_keeps_tax_type(business_tab):
+    from ui.api_client import ApiResult
+
+    at, lookup, _state, _calls = business_tab
+    lookup["response"] = ApiResult(True, 200, data={
+        "result": "found", "tax_type": None, "tax_type_raw": "일반과세자", "business_state": "closed",
+        "closed_date": "2026-03-31", "messages": ["폐업(2026-03-31)으로 조회됩니다. 과세 유형은 입력하지 않았습니다."]})
+    at.text_input(key="bn_number").input("1234567890").run()
+    at.button(key="bn-lookup").click().run()
+    assert any("폐업(2026-03-31)" in w.value for w in at.warning)
+    assert at.session_state["bf_tax_type"] == "simplified"

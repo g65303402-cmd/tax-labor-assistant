@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import date
 
 import streamlit as st
@@ -453,7 +454,58 @@ def render_form() -> None:
 
 
 # ---------- 사업장 정보 ----------
-def render_business() -> None:
+LOOKUP_NOTICE = ("입력한 사업자번호는 국세청 공개 API(공공데이터포털) 조회에만 쓰이며 저장되지 않습니다. "
+                 "신규 개업·변경은 1~2일 늦게 반영될 수 있습니다.")
+LOOKUP_DEMO_NOTICE = "공개 데모에서는 샘플 번호만 조회됩니다: 000-00-00001(일반과세), 000-00-00002(간이과세), 000-00-00003(폐업)"
+
+
+def lookup_business_number() -> None:
+    """[조회] 콜백: 서버에 사업자번호를 보내 과세 유형을 채운다 (위젯을 그리기 전이라 bf_tax_type을 바꿀 수 있다).
+
+    번호는 결과·저장 요청(bf_*)에 넣지 않는다. 실패해도 폼 값은 그대로 두고 직접 선택할 수 있다.
+    """
+    digits = re.sub(r"[\s-]", "", SS.get("bn_number") or "")
+    if not re.fullmatch(r"\d{10}", digits):
+        SS["bn_result"] = {"kind": "error", "messages": ["사업자번호는 숫자 10자리로 입력하세요."]}
+        return
+    res = api("POST", "/business/lookup", json={"business_number": digits})
+    if not res.ok:
+        server = res.data.get("error") if isinstance(res.data, dict) else None
+        SS["bn_result"] = {"kind": "error", "messages": [server if isinstance(server, str) and server else res.error]}
+        return
+    data = res.data
+    messages = [m for m in data.get("messages", []) if isinstance(m, str)]
+    kind = "info"
+    if data.get("result") == "found":
+        new, old = data.get("tax_type"), SS.get("bf_tax_type")
+        if new in TAX_TYPE_LABELS:
+            if old in TAX_TYPE_LABELS and old != new:
+                messages.append(f"과세 유형을 '{TAX_TYPE_LABELS[old]}'에서 '{TAX_TYPE_LABELS[new]}'로 바꿨습니다 (저장 전).")  # 두 값 모두 '자'로 끝남
+            SS["bf_tax_type"] = new
+            kind = "success"
+        if data.get("business_state") in ("suspended", "closed"):
+            kind = "warning"
+    elif data.get("result") == "not_registered":
+        kind = "warning"
+    SS["bn_result"] = {"kind": kind, "messages": messages}
+
+
+def render_lookup(demo: bool) -> None:
+    """사업자번호로 과세 유형 채우기 (선택). 위젯 key는 bn_ (bf_는 저장 요청으로 가므로 쓰지 않는다)."""
+    with st.container(key="bn-row", horizontal=True, gap="small", vertical_alignment="bottom"):
+        st.text_input("사업자등록번호로 과세 유형 채우기 (선택)", key="bn_number", max_chars=12,
+                      placeholder="000-00-00001" if demo else "123-45-67890")
+        st.button("조회", icon=":material/search:", key="bn-lookup", disabled=is_busy(),
+                  on_click=lookup_business_number)
+    st.caption(LOOKUP_DEMO_NOTICE if demo else LOOKUP_NOTICE)
+    if result := SS.pop("bn_result", None):
+        text = "\n\n".join(result["messages"])
+        icon = {"success": ":material/check_circle:", "warning": ":material/warning:",
+                "error": ":material/error:"}.get(result["kind"], ":material/info:")
+        getattr(st, result["kind"], st.info)(text, icon=icon)
+
+
+def render_business(demo: bool = False) -> None:
     res = api("GET", "/business")
     if not res.ok:
         error_box(res, "business")
@@ -473,6 +525,7 @@ def render_business() -> None:
         st.text_input("주소", key=k + "address", max_chars=100, placeholder="예: 서울특별시 ○○구 ○○로 1")
         st.number_input("상시 근로자 수", key=k + "employee_count", min_value=0, max_value=100_000, step=1,
                         help="5인 미만 여부에 따라 연장·야간 가산수당, 연차 규정이 달라집니다.")
+        render_lookup(demo)
         st.segmented_control("과세 유형", list(TAX_TYPE_LABELS), format_func=TAX_TYPE_LABELS.get,
                              key=k + "tax_type", required=True)
         if SS.get(k + "tax_type") == "simplified":
@@ -526,4 +579,4 @@ with tab_emp:
             render_list(demo)
 with tab_biz:
     if tab_biz.open:
-        render_business()
+        render_business(demo)
