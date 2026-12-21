@@ -6,6 +6,8 @@
 직원을 등록하면 월 급여(4대보험·원천세·실수령액)를 계산해 급여대장으로 확정하고, 근로계약서를 만들고, 다가오는 세무 기한을 보여 준다.
 "김하늘 이번 달 실수령액 얼마야?", "4명인데 연차 줘야 돼?", "부가세 언제까지 내?" 같은 질문에는 **함수로 계산한 값**과 **법 조문 근거**를 함께 답한다.
 
+**공개 데모:** https://g65303402--tax-labor-demo.us-east.modal.run (가상 직원으로 체험. 질문은 방문자당 하루 10개, 화면 한 번에 5개, 데모 전체 하루 100개. 한동안 아무도 쓰지 않았으면 화면이 뜨는 데 15~25초, 첫 답변에 30~45초가 걸린다)
+
 ![데모: 대시보드, 급여대장, AI 상담, 세무 일정](docs/images/demo.gif)
 
 <sub>실제 앱을 조작해 녹화했다. AI 상담 답변은 로컬 Qwen3.5-9B가 그때그때 생성한 것이다. 화면의 직원·사업장은 모두 가상 데이터다.</sub>
@@ -122,7 +124,7 @@ flowchart LR
 | 문서 | fpdf2(PDF, 나눔고딕 OFL), python-docx |
 | 관측 | Langfuse v4 셀프호스팅 (docker compose, 포트는 127.0.0.1에만) |
 | 평가·테스트 | 자체 평가 스크립트(에이전트 74문항, 검색 24문항, 2턴 계약서 대화), pytest 706개 |
-| 배포 | Modal: vLLM GPU 엔드포인트 + 공개 데모 앱(CPU) 설정 준비됨. 공개 데모는 배포 예정 |
+| 배포 | Modal: vLLM GPU 엔드포인트(L40S, GPU 메모리 스냅샷, 프록시 인증) + 공개 데모 앱(CPU 컨테이너 1대) |
 
 ## 실행하기 (macOS)
 
@@ -154,9 +156,11 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 선택 기능:
 - **클라우드 모드(Modal + vLLM)**: [`deploy/modal_vllm.py`](deploy/modal_vllm.py) 위쪽 주석의 4단계 (계정 연결 → API 키 secret → 배포 → `.env.modal`)
   - 프록시 인증: Modal 대시보드 Settings → Proxy Auth Tokens에서 토큰 생성 → `.env.modal`에 `MODAL_PROXY_KEY`/`MODAL_PROXY_SECRET` → `uv run modal deploy deploy/modal_vllm.py`.
-    엔드포인트는 `requires_proxy_auth=True`, `max_containers=1`이라 인증 없는 요청은 GPU를 깨우기 전에 거부된다. **재배포 전까지 기존 엔드포인트는 인증 없이 깨울 수 있다.**
+    엔드포인트는 `requires_proxy_auth=True`, `max_containers=1`이라 인증 없는 요청은 GPU를 깨우기 전에 401로 거부된다.
+    토큰 목록에서 `Scoped`가 True면 앱이 있는 환경을 허용해야 한다: `uv run modal workspace proxy-tokens allow <토큰 ID> main` (안 하면 맞는 토큰도 `invalid credentials`로 거절된다).
   - 클라우드 모드에서는 AI 상담이 등록 직원 정보를 쓰지 않는다 (토글이 보이지 않음).
-- **공개 데모(배포 준비됨, 아직 배포 전)**: [`deploy/modal_app.py`](deploy/modal_app.py)가 Streamlit + FastAPI를 CPU 컨테이너 1대에 띄우고 LLM은 위 vLLM 엔드포인트를 쓴다. 준비·배포 순서는 파일 위쪽 주석에 있다. `DEMO_MODE=true`에서는 방문자마다 가상 직원 세션을 메모리에 만들고, 질문 수 한도(`DEMO_*` 환경변수)와 세션 폭주 방어(최근 10분 안에 쓴 세션은 밀어내지 않음, IP당 시간당 새 세션 5개)를 건다.
+- **공개 데모([g65303402--tax-labor-demo.us-east.modal.run](https://g65303402--tax-labor-demo.us-east.modal.run))**: [`deploy/modal_app.py`](deploy/modal_app.py)가 Streamlit + FastAPI를 CPU 컨테이너 1대에 띄우고 LLM은 위 vLLM 엔드포인트를 쓴다. 준비·배포 순서는 파일 위쪽 주석에 있다. `DEMO_MODE=true`에서는 방문자마다 가상 직원 세션을 메모리에 만들고, 질문 수 한도(`DEMO_*` 환경변수)와 세션 폭주 방어(최근 10분 안에 쓴 세션은 밀어내지 않음, IP당 시간당 새 세션 5개)를 건다.
+  - 측정(2026-12-21): 화면 4~5초(꺼져 있다 켜질 때 15~25초). 답변은 GPU가 켜져 있으면 11~12초, 꺼져 있다 깨어나면 스냅샷 복원으로 33~44초(배포 직후 스냅샷을 만드는 첫 회는 약 170초).
 - **관측(Langfuse)**: Docker(OrbStack) 설치 후 `python deploy/langfuse/make_env.py && cd deploy/langfuse && docker compose up -d`,
   출력된 키를 `.env`에 넣으면 http://localhost:3000 에 질문별 trace가 쌓인다. 키가 없으면 관측만 꺼진다.
   `docker compose`는 반드시 `deploy/langfuse` 폴더에서 실행해야 포트를 127.0.0.1에만 여는 override가 적용된다.
@@ -196,9 +200,10 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 - AI 상담의 직원 찾기는 이름 부분 일치라, 같은 이름이 둘 이상이면 등록 정보를 쓰지 않고 되묻는다. 등록 정보를 쓰지 않은 요청에서는 Langfuse 기록 중 첫 질문 문장에만 나온 이름이 가려지지 않아 `LANGFUSE_RECORD_TEXT=false`를 권장한다.
 - 대시보드는 급여 현황을 보여 주려고 3월부터 이번 달까지 **달마다 급여 API를 한 번씩** 부른다 (최대 10회, 수정 직후 값이 틀리지 않게 캐시하지 않음).
 - 로그인·다중 사업장이 없는 로컬 단일 사용자 앱이다. 세무 일정은 달력이 아니라 목록이고, 부가세·종합소득세·프리랜서 계산은 AI 상담으로만 쓴다.
-- 공개 데모는 컨테이너 1대 메모리에 세션을 둔다. 컨테이너가 유휴로 내려가거나 재시작하면 데모 데이터가 초기화된다(화면에 안내). 실제 배포 설정과 Modal 프록시 인증 재배포는 아직 확인 전이다.
+- 공개 데모는 컨테이너 1대 메모리에 세션을 둔다. 컨테이너가 유휴로 내려가거나 재시작하면 데모 데이터가 초기화된다(화면에 안내). 데모 서버 시간대는 한국 시간(`TZ=KST-9`)이다.
 - 별표(예: 5인 미만 적용 조항을 정한 시행령 [별표 1])는 법령 PDF에 내용이 없어 직접 쓴 요약본에 의존한다. 법제처 Open API는 인증 문제로 쓰지 못해 PDF를 수동으로 받는다.
-- 다음: 공개 데모 배포, 키워드 채점·출력 검증을 보조하는 LLM 판정, 구조화 출력(guided decoding)으로 도구 호출 안정화, 2027년 세율 반영, 도메인 LoRA 비교
+- 시급과 주 근로시간만 주고 최저임금 충족 여부를 물으면, 모델이 주휴시간을 빼고 월급을 직접 계산해 최저임금 도구에 넣어 "부족"으로 잘못 답하는 경우가 있다(2026-12-21 공개 데모에서 확인, 수정 예정).
+- 다음: 위 최저임금 질문 수정, 키워드 채점·출력 검증을 보조하는 LLM 판정, 구조화 출력(guided decoding)으로 도구 호출 안정화, 2027년 세율 반영, 도메인 LoRA 비교
 
 <details><summary>개발 일지</summary>
 
@@ -220,6 +225,7 @@ uv run python -m eval.run_retrieval_eval    # 검색 방식 비교
 | 세무 1단계 | 원천세·실수령액(간이세액표), 프리랜서 3.3%, 부가세, 종합소득세, 세무 일정(공휴일), 세법 색인, 평가 74문항 |
 | 2단계 | 직원·급여대장·계약서 저장소(SQLite / 데모 메모리)와 API, 월 급여 확정 |
 | 3단계 | ERP 6페이지 화면, 데모 세션 보호, AI 상담에 등록 직원 정보 연결(로컬 한정, 관측 전체 가림) |
+| 4단계 | README·데모 GIF 갱신, Modal 공개 데모 배포(프록시 인증 재배포, 한국 시간대, 콜드 스타트 측정) |
 </details>
 
 ## 주의
