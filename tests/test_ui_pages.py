@@ -414,3 +414,27 @@ def test_chat_context_note_shown(fake_chat):
     assert not at.exception
     assert "같은 이름이 여러 명" in " ".join(c.value for c in at.caption)
     assert "등록 정보 사용" not in " ".join(m.value for m in at.markdown)
+
+
+def test_dashboard_demo_tour_shows_and_closes(fake_api, monkeypatch):
+    from ui import session
+
+    monkeypatch.setattr(session, "is_demo", lambda: True)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    text = _all_text(at)
+    assert "처음 오셨나요" in text and "지난달까지의 급여" in text  # 날짜에 묶인 월 숫자는 쓰지 않는다
+    labels = [p.label for p in at.get("page_link")]
+    assert {"1. 급여대장", "2. 계약서함", "3. 직원 관리", "4. AI 상담"} <= set(labels)
+    at.button(key="tour-close").click().run()
+    assert "처음 오셨나요" not in _all_text(at)
+    at.switch_page("views/payroll.py").run()
+    at.switch_page("views/dashboard.py").run()
+    assert "처음 오셨나요" not in _all_text(at)  # 다른 페이지에 갔다 와도 닫힌 채로
+
+
+def test_dashboard_tour_hidden_outside_demo(fake_api):
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert "처음 오셨나요" not in _all_text(at)
+    assert not any(p.label == "1. 급여대장" for p in at.get("page_link"))

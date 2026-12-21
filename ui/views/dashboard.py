@@ -46,7 +46,33 @@ def go_contract(employee_id: int) -> None:
     SS["ct_emp_saved"] = employee_id
 
 
-page_header("대시보드", "직원·급여·세무 기한을 한눈에 봅니다.")
+# 첫 방문 안내 (공개 데모 전용): 샘플 장부를 어떤 순서로 보면 되는지 알려 준다. 닫으면 이 세션에서는 다시 안 보인다
+TOUR_STEPS = [
+    ("views/payroll.py", "급여대장", ":material/payments:",
+     "지난달까지의 급여는 확정돼 있어요. 이번 달 급여를 직접 계산하고 확정해 보세요."),
+    ("views/contracts.py", "계약서함", ":material/description:",
+     "샘플 김하늘의 근로계약서를 PDF·워드로 내려받아 보세요."),
+    ("views/employees.py", "직원 관리", ":material/group:",
+     "직원을 추가하거나 월급을 바꾸면 급여·계약서 계산에 바로 쓰여요."),
+    ("views/chat.py", "AI 상담", ":material/support_agent:",
+     "주휴수당·최저임금·실수령액을 물어보세요. 법 조문 근거와 함께 답합니다."),
+]
+
+
+def close_tour() -> None:
+    """첫 방문 안내를 닫는다 (새로고침하면 데모가 처음 상태로 돌아가므로 다시 보인다)."""
+    SS["tour_closed"] = True
+
+
+demo = page_header("대시보드", "직원·급여·세무 기한을 한눈에 봅니다.")
+if demo and not SS.get("tour_closed"):
+    with st.container(key="demo-tour"):
+        st.markdown("**:material/explore: 처음 오셨나요? 샘플 사업장으로 이 순서대로 둘러보세요**")
+        for number, (page, label, icon, caption) in enumerate(TOUR_STEPS, start=1):
+            with st.container(key=f"tour-step-{number}", horizontal=True, gap="small"):
+                st.page_link(page, label=f"{number}. {label}", icon=icon)
+                st.caption(caption)
+        st.button("안내 닫기", icon=":material/close:", key="tour-close", on_click=close_tour)
 
 today = kst_today()
 this_month = default_payroll_month(today)
