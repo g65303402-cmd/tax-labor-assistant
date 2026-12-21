@@ -160,3 +160,20 @@ def test_minimum_wage_hourly_fraction_below_minimum_not_hidden():
     assert not r.compliant
     assert r.shortfall_monthly >= 1
     assert "시급 10,319원" in r.notes[0]
+
+
+def test_minimum_wage_without_wage_returns_reference_values():
+    # 임금 없이 불리면 오류 문구에 올해 기준값을 실어 LLM이 최저시급을 지어내지 않게 한다
+    from app.tools.registry import run_tool
+
+    err = run_tool("check_minimum_wage", {})["error"]
+    assert "10,320원" in err and "2,156,880원" in err and "209시간" in err
+
+
+def test_minimum_wage_reference_wording_for_short_and_long_weeks():
+    from app.tools.registry import run_tool
+
+    short = run_tool("check_minimum_wage", {"weekly_hours": 10})["error"]
+    assert "주휴시간 포함" not in short and "주휴시간 없이" in short
+    long = run_tool("check_minimum_wage", {"weekly_hours": 52})["error"]
+    assert "209시간" in long and "12시간은 연장근로" in long

@@ -187,7 +187,22 @@ def check_minimum_wage(
     if hourly_wage:  # 0·None이면 월급으로 비교
         return _check_minimum_hourly(hourly_wage, weekly_hours, employees, rates)
     if monthly_wage is None:
-        raise ValueError("월급(monthly_wage)이나 시급(hourly_wage) 중 하나는 있어야 합니다.")
+        # "올해 최저시급 얼마?"처럼 임금 없이 불리면 기준값을 함께 돌려준다. 오류 문구만 주면 클라우드 모델이
+        # 최저시급을 9,860원·12,850원 등으로 지어냈다 (2026-12-22 클라우드 평가 3/3 재현)
+        counted = min(float(weekly_hours), float(FULL_TIME_WEEKLY_HOURS))
+        hours = monthly_standard_hours(counted)
+        holiday = "주휴시간 포함 " if counted >= 15 else "주 15시간 미만이라 주휴시간 없이 "  # QA: 15시간 미만 문구
+        over = (
+            f" 주 40시간을 넘는 {float(weekly_hours) - FULL_TIME_WEEKLY_HOURS:g}시간은 연장근로라 따로 계산합니다."
+            if weekly_hours > FULL_TIME_WEEKLY_HOURS else ""
+        )
+        raise ValueError(
+            "비교할 월급이나 시급이 없어 최저임금 기준만 안내합니다. "
+            f"{rates.year}년 최저시급은 {rates.minimum_hourly_wage:,}원이고, "
+            f"주 {counted:g}시간 기준 월 환산({holiday}{hours}시간)은 "
+            f"{rates.minimum_hourly_wage * hours:,}원입니다 ({MinimumWageCheck.legal_basis}).{over} "
+            "직원 임금과 비교하려면 월급(monthly_wage)이나 시급(hourly_wage)을 넣어 다시 부른다."
+        )
     _non_negative(monthly_wage=monthly_wage)
     notes: list[str] = []
     small = employees is not None and employees < 5
