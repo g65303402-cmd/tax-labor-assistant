@@ -111,6 +111,21 @@
 }
 [class*="st-key-notice-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
 
+/* ---------- 첫 방문 안내 (공개 데모 대시보드) ---------- */
+.st-key-demo-tour {
+  border: 1px solid #C9E8DA;
+  background: #F3FBF7;
+  border-radius: 1.25rem;
+  padding: 1rem 1.25rem;
+  gap: 0.35rem;
+}
+[class*="st-key-tour-step-"] { align-items: center; flex-wrap: wrap; row-gap: 0; margin-bottom: 0.2rem; }
+/* 링크 칸 너비를 고정해 설명이 한 줄로 정렬되게 (좁은 화면에서는 링크 아래로 내려간다) */
+[class*="st-key-tour-step-"] > [data-testid="stElementContainer"]:first-child { flex: 0 0 8.5rem; width: 8.5rem; }
+[class*="st-key-tour-step-"] > [data-testid="stElementContainer"]:last-child { flex: 1 1 16rem; width: auto; }
+[class*="st-key-tour-step-"] [data-testid="stCaptionContainer"] { color: #4E5968; opacity: 1; }
+.st-key-tour-close { margin-top: 0.25rem; }
+
 /* ---------- 빈 상태 카드 (st-key-empty-*) ---------- */
 [class*="st-key-empty-"] {
   background: #F2F4F6;
