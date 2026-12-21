@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +46,11 @@ class Settings(BaseSettings):
     # 공개 데모 여부. true면 직원 정보를 세션별 메모리에만 두고 파일을 만들지 않는다.
     # demo_daily_limit 등은 "0 = 무제한"이라 데모 판별에 쓸 수 없어 따로 둔다.
     demo_mode: bool = False
+    # 사업자번호 조회 (국세청 상태조회 API, docs/specs/2026-12-22-business-number-lookup.md).
+    # 공공데이터포털 일반 인증키(Decoding). 비워 두면 조회 기능만 꺼지고 직접 선택은 그대로 된다. 데모는 쓰지 않는다
+    nts_service_key: SecretStr | None = None
+    nts_timeout_s: float = 5.0
+    nts_lookup_per_minute: int = 10  # 이 서버의 분당 조회 상한 (0 = 무제한)
     business_db_path: str = str(ROOT / "storage" / "business.db")  # 평문 SQLite, 권한 600 (FileVault에 맡김)
     max_employees: int = 500  # 로컬 직원 수 상한 (입력 폭주 방지)
     demo_max_sessions: int = 50  # 메모리에 두는 데모 세션 수 상한 (넘으면 가장 오래 안 쓴 세션부터 폐기)

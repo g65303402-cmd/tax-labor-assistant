@@ -46,7 +46,9 @@ UI_SNAPSHOT = True  # CPU 메모리 스냅샷(라이브러리 import만). 복원
 MINUTES = 60
 SECRET_NAME = "tax-labor-demo-env"
 # Streamlit 프로세스에 넘기지 않을 환경변수 (API 스레드만 쓰는 비밀값)
-_SECRET_KEYS = ("LLM_API_KEY", "MODAL_PROXY_KEY", "MODAL_PROXY_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+# NTS_SERVICE_KEY(사업자번호 조회)는 데모 시크릿에 넣지 않는다 (데모는 샘플 번호만, 외부 호출 없음). 실수로 넣어도 UI에는 안 넘긴다
+_SECRET_KEYS = ("LLM_API_KEY", "MODAL_PROXY_KEY", "MODAL_PROXY_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY",
+                "NTS_SERVICE_KEY")
 
 # 버전은 uv.lock과 맞춘다. torch는 CPU 전용 휠로 받아 이미지를 수 GB 줄인다 (CUDA 라이브러리 불필요)
 demo_image = (
