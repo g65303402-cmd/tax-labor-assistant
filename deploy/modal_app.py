@@ -17,7 +17,7 @@
        LLM_MODEL=tax-qwen3.5-9b LLM_API_KEY=<VLLM_API_KEY와 같은 값> \\
        MODAL_PROXY_KEY=<wk-...> MODAL_PROXY_SECRET=<ws-...> LLM_TIMEOUT_S=180
 배포
-  uv run modal deploy deploy/modal_app.py      # 출력되는 https://<워크스페이스>--tax-labor-demo.modal.run 이 공개 주소
+  uv run modal deploy deploy/modal_app.py      # 출력되는 https://<워크스페이스>--tax-labor-demo(.<리전>).modal.run 이 공개 주소
 
 비용·보안
 - 기본은 scale to zero(MIN_CONTAINERS=0): 방문자가 없으면 SCALEDOWN_MINUTES 뒤 꺼져 과금이 멈춘다.
@@ -81,6 +81,9 @@ demo_image = (
     # - LLM_MAX_TOKENS는 넣지 않는다: 법령 검색 뒤 두 번째 호출의 프롬프트가 약 4,500토큰이라 4096을 더하면
     #   vLLM 컨텍스트 8192를 넘겨 400으로 거절된다 (QA 실측). GPU 점유는 하루 한도와 LLM_TIMEOUT_S로 제한한다.
     .env({
+        # 컨테이너 기본 시간대는 UTC라 date.today()가 한국 오전 9시 전엔 어제가 된다 (세무 일정·계약서 날짜).
+        # tzdata 없이도 동작하는 POSIX 표기. 한국은 서머타임이 없어 KST-9로 충분하다
+        "TZ": "KST-9",
         "DEMO_MODE": "true",  # 직원·급여 API를 세션별 메모리 저장소(가상 직원)로 (DB 파일 없음)
         "DEMO_SESSION_LIMIT": "5",
         "DEMO_DAILY_LIMIT": "100",
