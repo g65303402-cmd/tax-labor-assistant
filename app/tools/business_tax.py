@@ -132,8 +132,10 @@ def freelancer_withholding(
             BASIS_LABEL, payment, paid.isoformat(), "changed_2027", None, None, None, None, deadline, risk,
             warnings=[RATE_2027_WARNING],
             explanation=(
-                f"{paid.year}년 지급분은 원천징수세율이 3.3%에서 2.2%(소득세 2% + 지방소득세 0.2%)로 바뀔 예정이라 "
-                f"계산하지 않았습니다(공포된 법률 확인 전). {due_text}"
+                f"{paid.year}년 지급분은 원천징수세율이 2.2%(소득세 2% + 지방소득세 0.2%)로 낮아질 예정이라 "
+                f"계산하지 않았습니다(공포된 법률 확인 전). "
+                "2026년까지 쓰던 세율로 계산한 금액은 이 지급분에 맞지 않습니다. "
+                f"{due_text}"
             ),
             notes=notes,
         )
