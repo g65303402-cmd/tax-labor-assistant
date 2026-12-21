@@ -1,6 +1,7 @@
 """AI 상담에서 등록 직원 정보를 도구 인자 기본값으로 채운다 (3단계 명세 "AI 상담과 직원 데이터 연결").
 
-원칙: 직원 목록을 프롬프트에 넣지 않고, LLM이 고른 도구의 비어 있는 인자만 코드가 채운다 (decisions.md 2번).
+원칙: 직원 목록은 프롬프트에 넣지 않는다. 질문에 나온 직원 한 명의 등록 값(금액·시간·날짜·인원)만 로컬 LLM에 알려 주고,
+LLM이 빠뜨린 도구 인자는 코드가 채운다. 안내만 줄 때 9B 모델이 월급을 되묻던 문제(2026-12 실사용) 때문에 바꿨다.
 - 질문에 등록 직원 이름이 정확히 한 명 있을 때만 쓴다 (둘 이상이면 잘못된 사람의 급여를 말하지 않게 쓰지 않음).
 - 사용자가 말했거나 LLM이 정한 값이 우선한다. 이름·주소 같은 식별 값은 채우지 않는다. 계약서 도구에는 채우지 않는다.
 - 이 모듈은 저장소·LLM·관측 모듈을 불러오지 않는 순수 함수만 둔다. 허용 여부(데모·vllm 금지)는 /chat이 정한다.
@@ -29,6 +30,7 @@ class Usage:
     employee_id: int | None
     fields: list[str] = field(default_factory=list)
     note: str | None = None
+    profile: str | None = None  # LLM에 줄 등록 값 요약 (응답에는 넣지 않는다)
 
     def as_dict(self) -> dict:
         return {"employee_id": self.employee_id, "fields": sorted(set(self.fields)), "note": self.note}
@@ -107,7 +109,41 @@ def defaults_for(tool: str, employee: dict, business: dict | None, today: date |
     return {k: v for k, v in values.get(tool, {}).items() if v is not None}
 
 
-def _empty(value: object) -> bool:
+_PROFILE_LABELS = {
+    "monthly_wage": "월급(원)", "hourly_wage": "시급(원)", "nontaxable": "비과세(원)", "dependents": "공제대상 가족 수(본인 포함)",
+    "children": "8~20세 자녀 수", "weekly_hours": "주 소정근로시간", "employees": "상시 근로자 수",
+    "company_size": "사업장 규모", "service_months": "근속 개월 수", "start_date": "입사일",
+    "last_work_date": "마지막 근무일", "payment": "프리랜서 지급액(원)",
+}
+
+
+def profile_text(employee: dict, business: dict | None, today: date | None = None) -> str:
+    """LLM에 줄 등록 정보 요약 (도구 인자 이름 = 값). 로컬 LLM에서만 쓴다 (/chat이 허용 조건을 확인).
+
+    실사용에서 9B 모델이 "등록돼 있으니 묻지 말라"는 안내만으로는 도구를 부르지 않고 월급을 되물었다.
+    값을 주면 도구 인자로 그대로 넣는다. 이름·연락처 등 식별 정보는 넣지 않는다.
+    """
+    merged: dict = {}
+    for tool in ("net_pay", "check_minimum_wage", "annual_leave_days", "severance_pay", "weekly_holiday_pay",
+                 "freelancer_withholding"):
+        for key, value in defaults_for(tool, employee, business, today).items():
+            merged.setdefault(key, value)
+    lines = [f"- {key} ({_PROFILE_LABELS.get(key, key)}): {value}" for key, value in merged.items()]
+    return "\n".join(lines)
+
+
+def used_fields(tool: str, args: dict, employee: dict, business: dict | None, today: date | None = None) -> list[str]:
+    """도구 인자 가운데 등록 값과 같은 것 (LLM이 넣었든 코드가 채웠든). 배지에 보여 줄 필드 이름."""
+    return [k for k, v in defaults_for(tool, employee, business, today).items() if args.get(k) == v]
+
+
+# 금액·시간 인자는 0이면 "모름"으로 본다. 실사용에서 LLM이 등록 직원 월급을 몰라 0을 넣었다
+_ZERO_MEANS_EMPTY = {"monthly_wage", "hourly_wage", "weekly_hours"}
+
+
+def _empty(value: object, key: str = "") -> bool:
+    if key in _ZERO_MEANS_EMPTY and value == 0:
+        return True
     return value is None or value == "" or value == []
 
 
@@ -116,7 +152,7 @@ def fill(tool: str, args: dict, employee: dict, business: dict | None, today: da
     filled: list[str] = []
     merged = dict(args)
     for key, value in defaults_for(tool, employee, business, today).items():
-        if _empty(merged.get(key)):
+        if _empty(merged.get(key), key):
             merged[key] = value
             filled.append(key)
     return merged, filled

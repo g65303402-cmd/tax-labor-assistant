@@ -146,9 +146,10 @@ def _employee_context(req: ChatRequest):
 
     def tool_defaults(name: str, args: dict) -> tuple[dict, list[str]]:
         merged, filled = employee_context.fill(name, args, employee, business)
-        usage.fields.extend(filled)
+        usage.fields.extend(employee_context.used_fields(name, merged, employee, business))
         return merged, filled
 
+    usage.profile = employee_context.profile_text(employee, business)
     log.info("AI 상담 직원 정보 사용 employee_id=%s", employee["id"])
     return tool_defaults, usage
 
@@ -171,7 +172,8 @@ def chat(req: ChatRequest, x_demo_client: str | None = Header(default=None, max_
         with observability.sensitive_request():
             context = _employee_context(req)
             tool_defaults, usage = context if context is not None else (None, None)
-            result = agent.answer(req.message, history, req.contract_draft, tool_defaults=tool_defaults)
+            result = agent.answer(req.message, history, req.contract_draft, tool_defaults=tool_defaults,
+                                  employee_profile=usage.profile if usage else None)
         return {**result, "employee_context_used": usage.as_dict() if usage else None}
     except openai.APIError:  # 연결 실패·시간 초과·LLM 서버 오류 응답
         log.exception("LLM 호출 실패")
