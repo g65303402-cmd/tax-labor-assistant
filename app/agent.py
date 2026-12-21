@@ -159,12 +159,21 @@ def _finish(answer_text: str, trace: list, documents: list, draft: dict, started
     }
 
 
+EMPLOYEE_HINT = (
+    "등록 직원 안내: 이번 질문에 나온 직원은 사장님이 이미 등록해 둔 직원이다. 아래 등록 정보를 도구 인자로 그대로 쓴다. "
+    "여기 있는 값은 사용자에게 절대 다시 묻지 말고, 질문에 맞는 계산 도구를 바로 부른다. "
+    "예: 실수령액→net_pay, 4대보험→social_insurance, 최저임금 위반 여부→check_minimum_wage, "
+    "주휴수당→weekly_holiday_pay, 연차→annual_leave_days, 퇴직금→severance_pay를 바로 부른다."
+)
+
+
 @observe(name="answer")
 def answer(
     question: str,
     history: list | None = None,
     contract_draft: dict | None = None,
     tool_defaults: Callable[[str, dict], tuple[dict, list[str]]] | None = None,
+    employee_profile: str | None = None,
 ) -> dict:
     """contract_draft: 이전 응답에서 받은 계약서 입력값. UI가 그대로 돌려보내면 대화가 길어져도 값이 유지된다.
 
@@ -176,6 +185,9 @@ def answer(
         f"{SYSTEM_PROMPT}\n\n오늘 날짜: {today:%Y-%m-%d} (올해는 {today.year}년, 내년은 {today.year + 1}년, 작년은 {today.year - 1}년. "
         "\"12월 6일\"처럼 연도 없는 날짜는 오늘 이후 가장 가까운 날로 본다)"
     )
+    if tool_defaults is not None:
+        # 등록 값은 이 컴퓨터의 LLM에만 준다 (/chat이 로컬·루프백 주소를 확인). LLM이 빠뜨린 인자는 코드가 다시 채운다
+        system += f"\n\n{EMPLOYEE_HINT}" + (f"\n등록 정보 (도구 인자 이름: 값)\n{employee_profile}" if employee_profile else "")
     messages = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": question}]
     trace = []
     documents = []  # 계약서처럼 LLM을 거치지 않고 그대로 보여줄 문서

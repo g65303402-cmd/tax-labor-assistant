@@ -127,7 +127,8 @@ def test_chat_fills_from_registered_employee(erp_client, chat_with_tool, monkeyp
     expected = net_pay(monthly_wage=2_800_000, nontaxable=200_000, dependents=3, children=1, company_size="under_150")
     assert seen["tool_result"]["net_pay"] == expected.net_pay
     system = seen["messages"][0]["content"]
-    assert "김하늘" not in system and "2800000" not in system  # 직원 목록을 프롬프트에 넣지 않는다
+    # 로컬 LLM에는 맞은 직원 한 명의 등록 값만 준다. 다른 직원 정보·이름 목록은 넣지 않는다
+    assert "monthly_wage (월급(원)): 2800000" in system and "김하늘" not in system
 
 
 def test_user_value_wins(erp_client, chat_with_tool, monkeypatch):
@@ -187,7 +188,7 @@ def test_chat_sets_sensitive_flag_during_answer(erp_client, monkeypatch):
     _register(erp_client)
     recorded = []
 
-    def fake_answer(question, history, draft, tool_defaults=None):
+    def fake_answer(question, history, draft, tool_defaults=None, employee_profile=None):
         recorded.append(observability.mask_pii(data={"question": question, "wage": 2_800_000}))
         return {"answer": "", "tool_calls": [], "documents": [], "contract_draft": {}, "guardrail": [], "latency_ms": 0}
 
@@ -231,3 +232,17 @@ def test_store_not_read_when_not_allowed(erp_client, chat_with_tool, monkeypatch
     chat_with_tool({})
     erp_client.post("/chat", json={"message": "김하늘 실수령액", "use_employee_data": True})
     assert calls == []
+
+
+def test_hint_gives_local_llm_registered_values(erp_client, chat_with_tool, monkeypatch):
+    """실사용에서 LLM이 도구를 부르지 않고 월급을 되물었다. 등록 직원이면 안내와 그 직원의 등록 값을 로컬 LLM에 준다."""
+    monkeypatch.setattr(settings, "llm_backend", "ollama")
+    _register(erp_client)
+    seen = chat_with_tool({})
+    erp_client.post("/chat", json={"message": "김하늘 실수령액 얼마야?", "use_employee_data": True})
+    system = seen["messages"][0]["content"]
+    # 로컬 LLM에는 등록 값을 준다 (안내만으로는 9B 모델이 월급을 되물었다). 식별 정보(이름 외 연락처 등)는 넣지 않는다
+    assert agent.EMPLOYEE_HINT in system and "monthly_wage (월급(원)): 2800000" in system
+    seen2 = chat_with_tool({})
+    erp_client.post("/chat", json={"message": "월급 200만원 실수령액", "use_employee_data": True})
+    assert agent.EMPLOYEE_HINT not in seen2["messages"][0]["content"]  # 직원을 못 찾으면 안내 없음
